@@ -5,7 +5,7 @@ An OSRS Grand Exchange scanner being developed as a Microbot plugin.
 ## Current functionality
 
 - Reads public OSRS Wiki latest prices, five-minute trade volume, and item mapping (including F2P and members' items).
-- Scans members' items with a valid GE buy limit.
+- Scans mapped F2P and members' items with a valid GE buy limit.
 - Rejects missing or stale instant-buy / instant-sell quotes and stale five-minute volume buckets.
 - Uses the lower of instant-buy and instant-sell trade counts as a conservative liquidity filter, so one-sided spikes do not inflate liquidity.
 - Estimates net margin after GE tax and ranks candidates.
