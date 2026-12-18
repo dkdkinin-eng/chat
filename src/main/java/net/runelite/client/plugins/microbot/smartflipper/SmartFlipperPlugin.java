@@ -77,7 +77,7 @@ public class SmartFlipperPlugin extends Plugin {
         offerController = new GrandExchangeOwnedOfferController(geGateway, ownedOfferLedger);
         executionCoordinator = new FlipExecutionCoordinator(geGateway, offerSubmitter,
                 offerController, priceClient, config.maxQuoteAgeSeconds(),
-                config.minimumVolume5m(), 2.0);
+                config.minimumVolume5m(), config.minimumReturnPercent(), 2.0);
         scannerExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread thread = new Thread(r, "SmartFlipper-MarketScanner");
             thread.setDaemon(true);
