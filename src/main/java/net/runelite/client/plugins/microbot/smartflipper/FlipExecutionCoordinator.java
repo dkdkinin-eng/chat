@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * One-shot, bounded flip coordinator. It is deliberately not scheduled by the
@@ -36,7 +37,9 @@ final class FlipExecutionCoordinator {
     private final WikiPriceClient priceClient;
     private final long maxQuoteAgeSeconds;
     private final long minimumVolume5m;
+    private final double minimumReturnPercent;
     private final double retryAdjustmentPercent;
+    private final AtomicBoolean stopRequested = new AtomicBoolean(false);
 
     FlipExecutionCoordinator(GrandExchangeReadOnlyGateway gateway,
                              GrandExchangeOfferSubmitter submitter,
@@ -44,10 +47,12 @@ final class FlipExecutionCoordinator {
                              WikiPriceClient priceClient,
                              long maxQuoteAgeSeconds,
                              long minimumVolume5m,
+                             double minimumReturnPercent,
                              double retryAdjustmentPercent) {
         if (gateway == null || submitter == null || controller == null || priceClient == null
                 || maxQuoteAgeSeconds <= 0 || minimumVolume5m < 0
-                || !Double.isFinite(retryAdjustmentPercent)
+                || !Double.isFinite(minimumReturnPercent) || minimumReturnPercent < 0
+                || minimumReturnPercent > 100 || !Double.isFinite(retryAdjustmentPercent)
                 || retryAdjustmentPercent <= 0 || retryAdjustmentPercent > 5) {
             throw new IllegalArgumentException("invalid execution coordinator dependencies or limits");
         }
@@ -57,10 +62,18 @@ final class FlipExecutionCoordinator {
         this.priceClient = priceClient;
         this.maxQuoteAgeSeconds = maxQuoteAgeSeconds;
         this.minimumVolume5m = minimumVolume5m;
+        this.minimumReturnPercent = minimumReturnPercent;
         this.retryAdjustmentPercent = retryAdjustmentPercent;
     }
 
+    void requestStop() {
+        stopRequested.set(true);
+    }
+
     synchronized ExecutionResult executeOne(FlipPlanBuilder.Plan plan, long minimumNetProfitPerItem) {
+        if (stopRequested.get()) {
+            return ExecutionResult.failed(Status.FAILED, "Plugin is shutting down; no new offer will be placed.");
+        }
         if (plan == null || minimumNetProfitPerItem < 0) {
             return ExecutionResult.failed(Status.FAILED, "Invalid flip plan.");
         }
@@ -131,6 +144,10 @@ final class FlipExecutionCoordinator {
         }
 
         if (buyCollection.getFilledQuantity() == 0) {
+            if (stopRequested.get()) {
+                return new ExecutionResult(Status.NO_FILL, 0, 0, 0, 0, 0,
+                        "Shutdown requested; the empty buy offer was cleared without retry.");
+            }
             Opportunity retryQuote = freshOpportunity(initial.itemId());
             if (retryQuote != null) {
                 OptionalLong adjustedBuyPrice = OfferRetryPolicy.buyRetryPrice(initial.itemName(),
@@ -208,6 +225,11 @@ final class FlipExecutionCoordinator {
             return ExecutionResult.failed(Status.RECOVERY_REQUIRED, "Collected buy quantity did not match actual fills.");
         }
 
+        if (stopRequested.get()) {
+            return inventoryHeld(lifecycle, buyCollection.getTransactedGp(),
+                    "Buy completed and items were collected; shutdown requested before selling.");
+        }
+
         BuyFillAccounting buyAccounting;
         try {
             buyAccounting = new BuyFillAccounting(buyQuantity,
@@ -237,7 +259,7 @@ final class FlipExecutionCoordinator {
             return ExecutionResult.failed(Status.RECOVERY_REQUIRED, firstSell.message);
         }
 
-        if (lifecycle.remainingInventory() > 0) {
+        if (lifecycle.remainingInventory() > 0 && !stopRequested.get()) {
             Opportunity retryQuote = freshOpportunity(initial.itemId());
             if (retryQuote != null) {
                 OptionalLong adjusted = OfferRetryPolicy.sellRetryPrice(initial.itemName(),
@@ -313,7 +335,7 @@ final class FlipExecutionCoordinator {
     private Opportunity freshOpportunity(int itemId) {
         try {
             List<Opportunity> fresh = new MarketScanner(priceClient,
-                    maxQuoteAgeSeconds, minimumVolume5m, 0.0).scan();
+                    maxQuoteAgeSeconds, minimumVolume5m, minimumReturnPercent).scan();
             return fresh.stream().filter(item -> item.itemId() == itemId).findFirst().orElse(null);
         } catch (IOException | InterruptedException failure) {
             if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
