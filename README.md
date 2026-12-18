@@ -14,7 +14,7 @@ An OSRS Grand Exchange scanner being developed as a Microbot plugin.
 
 ## Requirements
 
-- JDK 17
+- JDK 11 (matches the Microbot Hub toolchain)
 - Gradle 8.7 or newer
 - Microbot client 2.6.74 or newer (the compile dependency defaults to 2.6.74)
 
