@@ -40,7 +40,7 @@ public interface SmartFlipperConfig extends Config {
     @ConfigItem(
             keyName = "minimumVolume5m",
             name = "Minimum 5-minute volume",
-            description = "Minimum combined high-price and low-price trade volume in the latest five-minute period.",
+            description = "Minimum of high-price and low-price trade counts in a fresh five-minute bucket, avoiding one-sided volume spikes.",
             position = 3)
     default int minimumVolume5m() {
         return 25;
