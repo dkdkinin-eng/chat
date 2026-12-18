@@ -57,10 +57,19 @@ public interface SmartFlipperConfig extends Config {
     }
 
     @ConfigItem(
+            keyName = "recordScanHistory",
+            name = "Record scan history",
+            description = "Save the top 20 indicative candidates per scan to a local CSV file. No offers are placed.",
+            position = 5)
+    default boolean recordScanHistory() {
+        return true;
+    }
+
+    @ConfigItem(
             keyName = "showOverlay",
             name = "Show scanner overlay",
             description = "Display the highest-ranked candidate flips on screen.",
-            position = 5)
+            position = 6)
     default boolean showOverlay() {
         return true;
     }
