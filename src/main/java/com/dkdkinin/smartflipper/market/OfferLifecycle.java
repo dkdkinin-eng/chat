@@ -107,7 +107,7 @@ public final class OfferLifecycle {
         if (state != State.INVENTORY_READY || sellSlot < 0 || sellSlot > 7
                 || sellSlot == buySlot || !validTime(observedAtMillis)) return false;
         lastObservationMillis = observedAtMillis;
-        sellSlot = sellSlot;
+        this.sellSlot = sellSlot;
         state = State.SELL_PENDING;
         return true;
     }
