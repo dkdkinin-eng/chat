@@ -218,12 +218,12 @@ public class SmartFlipperPlugin extends Plugin {
             scanStatus = "Live trading paused: manual recovery required. See recovery-required.flag.";
             return;
         }
-        if (!geSnapshotValid || foreignOfferCount > 0 || mismatchedOfferCount > 0) {
-            scanStatus = "Live trading waiting: clear foreign/mismatched GE offers and refresh slot audit.";
-            return;
-        }
         if (!Microbot.isLoggedIn()) {
             scanStatus = "Live trading waiting for login.";
+            return;
+        }
+        if (!geSnapshotValid || foreignOfferCount > 0 || mismatchedOfferCount > 0) {
+            scanStatus = "Live trading waiting: clear foreign/mismatched GE offers and refresh slot audit.";
             return;
         }
         if (!Rs2GrandExchange.isOpen() || Rs2GrandExchange.isOfferScreenOpen()) {
