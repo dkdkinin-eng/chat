@@ -125,21 +125,24 @@ public final class OfferLifecycle {
                 || receivedGp < activeSellReceivedGp
                 || (soldQuantity == 0 && receivedGp != 0)
                 || (soldQuantity > 0 && receivedGp == 0)) return false;
-        activeSellFilled = soldQuantity;
-        activeSellReceivedGp = receivedGp;
-        lastObservationMillis = observedAtMillis;
+        long nextSellFilled = sellFilled;
+        long nextSellReceivedGp = sellReceivedGp;
         if (!offerActive) {
-            final long nextSellFilled;
-            final long nextSellReceivedGp;
             try {
-                nextSellFilled = Math.addExact(sellFilled, activeSellFilled);
-                nextSellReceivedGp = Math.addExact(sellReceivedGp, activeSellReceivedGp);
+                nextSellFilled = Math.addExact(sellFilled, soldQuantity);
+                nextSellReceivedGp = Math.addExact(sellReceivedGp, receivedGp);
             } catch (ArithmeticException overflow) {
                 return false;
             }
+        }
+        lastObservationMillis = observedAtMillis;
+        if (offerActive) {
+            activeSellFilled = soldQuantity;
+            activeSellReceivedGp = receivedGp;
+        } else {
             sellFilled = nextSellFilled;
             sellReceivedGp = nextSellReceivedGp;
-            remainingInventory -= activeSellFilled;
+            remainingInventory -= soldQuantity;
             activeSellFilled = 0;
             activeSellReceivedGp = 0;
             state = remainingInventory > 0 ? State.SELL_COLLECT_PENDING : State.COMPLETE;
@@ -166,15 +169,13 @@ public final class OfferLifecycle {
                 || finalReceivedGp < activeSellReceivedGp
                 || (finalSoldQuantity == 0 && finalReceivedGp != 0)
                 || (finalSoldQuantity > 0 && finalReceivedGp == 0)) return false;
-        activeSellFilled = finalSoldQuantity;
-        activeSellReceivedGp = finalReceivedGp;
-        long expectedRemaining = remainingInventory - activeSellFilled;
+        long expectedRemaining = remainingInventory - finalSoldQuantity;
         if (inventoryQuantity != expectedRemaining) return false;
         final long nextSellFilled;
         final long nextSellReceivedGp;
         try {
-            nextSellFilled = Math.addExact(sellFilled, activeSellFilled);
-            nextSellReceivedGp = Math.addExact(sellReceivedGp, activeSellReceivedGp);
+            nextSellFilled = Math.addExact(sellFilled, finalSoldQuantity);
+            nextSellReceivedGp = Math.addExact(sellReceivedGp, finalReceivedGp);
         } catch (ArithmeticException overflow) {
             return false;
         }
