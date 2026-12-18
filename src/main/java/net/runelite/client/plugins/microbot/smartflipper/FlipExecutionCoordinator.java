@@ -298,7 +298,7 @@ final class FlipExecutionCoordinator {
                         BatchResult retry = runSellBatch(lifecycle, initial.itemName(), initial.itemId(),
                                 lifecycle.remainingInventory(), retryPrice,
                                 OfferRetryPolicy.FINAL_WAIT_SECONDS);
-                        if (!retry.success) {
+                        if (!retry.success && !retry.stopped) {
                             lifecycle.requireRecovery();
                             return ExecutionResult.failed(Status.RECOVERY_REQUIRED, retry.message);
                         }
