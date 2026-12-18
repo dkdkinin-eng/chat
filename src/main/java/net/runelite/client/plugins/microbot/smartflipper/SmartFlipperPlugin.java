@@ -3,6 +3,8 @@ package net.runelite.client.plugins.microbot.smartflipper;
 import com.google.inject.Inject;
 import com.google.inject.Provides;
 import net.runelite.client.config.ConfigManager;
+import net.runelite.client.events.ConfigChanged;
+import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.ui.overlay.OverlayManager;
@@ -14,6 +16,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 @PluginDescriptor(
@@ -39,6 +42,7 @@ public class SmartFlipperPlugin extends Plugin {
     private SmartFlipperOverlay overlay;
 
     private ScheduledExecutorService scannerExecutor;
+    private ScheduledFuture<?> scanTask;
     private volatile List<Opportunity> opportunities = List.of();
     private volatile String scanStatus = "Waiting for first scan";
     private volatile long lastScanEpochMillis;
@@ -56,9 +60,22 @@ public class SmartFlipperPlugin extends Plugin {
             thread.setDaemon(true);
             return thread;
         });
-        scannerExecutor.scheduleWithFixedDelay(
-                this::scanSafely, 5, Math.max(15, config.scanIntervalSeconds()), TimeUnit.SECONDS);
+        scheduleScanner();
         log.info("Smart Flipper started in scan-only mode. No Grand Exchange offers will be placed.");
+    }
+
+    private void scheduleScanner() {
+        if (scannerExecutor == null || scannerExecutor.isShutdown()) return;
+        if (scanTask != null) scanTask.cancel(false);
+        scanTask = scannerExecutor.scheduleWithFixedDelay(
+                this::scanSafely, 5, Math.max(15, config.scanIntervalSeconds()), TimeUnit.SECONDS);
+    }
+
+    @Subscribe
+    public void onConfigChanged(ConfigChanged event) {
+        if ("smartflipper".equals(event.getGroup()) && "scanIntervalSeconds".equals(event.getKey())) {
+            scheduleScanner();
+        }
     }
 
     private void scanSafely() {
@@ -102,6 +119,7 @@ public class SmartFlipperPlugin extends Plugin {
         if (scannerExecutor != null) {
             scannerExecutor.shutdownNow();
             scannerExecutor = null;
+            scanTask = null;
         }
         opportunities = List.of();
         scanStatus = "Stopped";
