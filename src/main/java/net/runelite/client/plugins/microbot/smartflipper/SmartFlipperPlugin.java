@@ -32,7 +32,7 @@ import java.util.concurrent.TimeUnit;
 
 @PluginDescriptor(
         name = "Smart Flipper",
-        description = "Ranks OSRS Grand Exchange opportunities using public market data.",
+        description = "Ranks OSRS Grand Exchange opportunities; guarded live trading is optional and disabled by default.",
         tags = {"grand exchange", "flipping", "market", "prices"},
         authors = {"dkdkinin-eng"},
         version = "0.1.0",
