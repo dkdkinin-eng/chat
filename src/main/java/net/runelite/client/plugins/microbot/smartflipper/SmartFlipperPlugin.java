@@ -54,6 +54,7 @@ public class SmartFlipperPlugin extends Plugin {
     private ScheduledExecutorService scannerExecutor;
     private WikiPriceClient priceClient;
     private ScanHistoryWriter historyWriter;
+    private ExecutionHistoryWriter executionHistoryWriter;
     private GrandExchangeReadOnlyGateway geGateway;
     private GrandExchangeOfferSubmitter offerSubmitter;
     private GrandExchangeOwnedOfferController offerController;
@@ -85,6 +86,7 @@ public class SmartFlipperPlugin extends Plugin {
         recoveryFlagPath = historyDirectory.resolve("recovery-required.flag");
         executionPaused = Files.exists(recoveryFlagPath);
         historyWriter = new ScanHistoryWriter(historyDirectory, 20);
+        executionHistoryWriter = new ExecutionHistoryWriter(historyDirectory, 30);
         geGateway = new GrandExchangeReadOnlyGateway();
         ownedOfferLedger = new com.dkdkinin.smartflipper.market.OwnedOfferLedger();
         ownershipReconciler = new com.dkdkinin.smartflipper.market.OfferOwnershipReconciler();
@@ -213,6 +215,7 @@ public class SmartFlipperPlugin extends Plugin {
 
     private void maybeExecute(List<Opportunity> found) {
         FlipExecutionCoordinator coordinator = executionCoordinator;
+        ExecutionHistoryWriter executionHistory = executionHistoryWriter;
         if (!config.liveTradingEnabled() || coordinator == null) return;
         if (executionPaused) {
             scanStatus = "Live trading paused: manual recovery required. See recovery-required.flag.";
@@ -263,6 +266,18 @@ public class SmartFlipperPlugin extends Plugin {
                     selectedPlan, config.minimumNetProfitPerItem());
             scanStatus = "Live trade " + result.getStatus() + ": " + result.getMessage();
             log.info("Smart Flipper execution {}: {}", result.getStatus(), result.getMessage());
+            if (executionHistory != null) {
+                try {
+                    executionHistory.append(Instant.now(), selectedPlan.opportunity(),
+                            result.getStatus().name(), result.getBoughtQuantity(),
+                            result.getSoldQuantity(), result.getSpentGp(),
+                            result.getNetProceedsGp(), result.getRemainingInventory(),
+                            result.getMessage());
+                } catch (IOException historyFailure) {
+                    log.error("Could not save Smart Flipper execution history: {}",
+                            historyFailure.getMessage());
+                }
+            }
             if (result.getStatus() == FlipExecutionCoordinator.Status.RECOVERY_REQUIRED
                     || result.getStatus() == FlipExecutionCoordinator.Status.INVENTORY_HELD
                     || result.getStatus() == FlipExecutionCoordinator.Status.PARTIAL_UNSOLD
@@ -318,6 +333,7 @@ public class SmartFlipperPlugin extends Plugin {
         }
         priceClient = null;
         historyWriter = null;
+        executionHistoryWriter = null;
         geGateway = null;
         offerSubmitter = null;
         offerController = null;
