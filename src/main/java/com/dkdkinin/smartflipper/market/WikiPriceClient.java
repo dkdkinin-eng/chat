@@ -43,12 +43,26 @@ public final class WikiPriceClient {
     }
 
     public Map<Integer, Long> fetchFiveMinuteVolume() throws IOException, InterruptedException {
-        JsonObject data = get("/5m").getAsJsonObject("data");
+        JsonObject response = get("/5m");
+        long bucketTimestamp = number(response, "timestamp");
+        long now = System.currentTimeMillis() / 1000L;
+        // The API timestamp identifies the start of the five-minute bucket.
+        // Reject missing, future, or unusually delayed buckets rather than
+        // treating stale activity as current liquidity.
+        long bucketAge = now - bucketTimestamp;
+        if (bucketTimestamp <= 0 || bucketAge < -60 || bucketAge > 600) {
+            return Map.of();
+        }
+
+        JsonObject data = response.getAsJsonObject("data");
         Map<Integer, Long> volumes = new HashMap<>();
         for (Map.Entry<String, com.google.gson.JsonElement> e : data.entrySet()) {
             JsonObject item = e.getValue().getAsJsonObject();
-            volumes.put(Integer.parseInt(e.getKey()),
-                    number(item, "highPriceVolume") + number(item, "lowPriceVolume"));
+            long buyVolume = number(item, "highPriceVolume");
+            long sellVolume = number(item, "lowPriceVolume");
+            // Require activity on both sides; a one-sided spike must not
+            // make an item look liquid enough to flip.
+            volumes.put(Integer.parseInt(e.getKey()), Math.min(buyVolume, sellVolume));
         }
         return Map.copyOf(volumes);
     }
