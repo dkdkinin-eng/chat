@@ -1,13 +1,30 @@
 package com.dkdkinin.smartflipper.market;
 
 /** A timestamped snapshot from the OSRS Wiki Real-Time Prices API. */
-public record PriceSnapshot(
-        int itemId,
-        long lowPrice,
-        long highPrice,
-        long lowTime,
-        long highTime,
-        long fetchedAtEpochSeconds) {
+public final class PriceSnapshot {
+    private final int itemId;
+    private final long lowPrice;
+    private final long highPrice;
+    private final long lowTime;
+    private final long highTime;
+    private final long fetchedAtEpochSeconds;
+
+    public PriceSnapshot(int itemId, long lowPrice, long highPrice,
+                         long lowTime, long highTime, long fetchedAtEpochSeconds) {
+        this.itemId = itemId;
+        this.lowPrice = lowPrice;
+        this.highPrice = highPrice;
+        this.lowTime = lowTime;
+        this.highTime = highTime;
+        this.fetchedAtEpochSeconds = fetchedAtEpochSeconds;
+    }
+
+    public int itemId() { return itemId; }
+    public long lowPrice() { return lowPrice; }
+    public long highPrice() { return highPrice; }
+    public long lowTime() { return lowTime; }
+    public long highTime() { return highTime; }
+    public long fetchedAtEpochSeconds() { return fetchedAtEpochSeconds; }
 
     public boolean hasUsablePrices() {
         return itemId > 0 && lowPrice > 0 && highPrice > 0
