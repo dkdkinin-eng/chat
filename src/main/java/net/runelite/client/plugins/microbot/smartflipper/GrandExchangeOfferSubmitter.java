@@ -165,7 +165,9 @@ final class GrandExchangeOfferSubmitter {
                 side = slot.isSelling() ? OwnedOfferLedger.Side.SELL : OwnedOfferLedger.Side.BUY;
             }
             observations.add(new OfferOwnershipReconciler.SlotObservation(
-                    slot.getSlot(), slot.isOccupied(), slot.getItemId(), side));
+                    slot.getSlot(), slot.isOccupied(), slot.getItemId(), side,
+                    slot.isOccupied() ? slot.getTotalQuantity() : 0,
+                    slot.isOccupied() ? slot.getLimitPrice() : 0));
         }
         return observations;
     }
