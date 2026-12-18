@@ -25,7 +25,7 @@ class OfferLifecycleTest {
     }
 
     @Test
-    void fullBuyAndPartialThenCompleteSellTrackResidualInventory() {
+    void fullBuyAndPartialThenCompleteSellTrackResidualInventoryAndNetGp() {
         OfferLifecycle flip = new OfferLifecycle(4151, 0, 5);
         assertTrue(flip.startBuy(1_000));
         assertTrue(flip.observeBuy(0, 4151, 5, 510, false, 2_000));
@@ -37,19 +37,24 @@ class OfferLifecycleTest {
         assertTrue(flip.observeSell(1, 4151, 2, 200, false, 5_000));
         assertEquals(OfferLifecycle.State.SELL_COLLECT_PENDING, flip.state());
         assertEquals(3, flip.remainingInventory());
-        assertTrue(flip.confirmSellCollected(3, 6_000));
+        assertTrue(flip.confirmSellCollected(3, 190, 6_000));
         assertEquals(OfferLifecycle.State.INVENTORY_READY, flip.state());
+        assertEquals(190, flip.sellReceivedGp());
 
         assertTrue(flip.startSell(2, 7_000));
         assertTrue(flip.observeSell(2, 4151, 3, 330, false, 8_000));
-        assertEquals(OfferLifecycle.State.COMPLETE, flip.state());
+        assertEquals(OfferLifecycle.State.SELL_COLLECT_PENDING, flip.state());
         assertEquals(5, flip.sellFilled());
-        assertEquals(530, flip.sellReceivedGp());
+        assertEquals(190, flip.sellReceivedGp());
         assertEquals(0, flip.remainingInventory());
+
+        assertTrue(flip.confirmSellCollected(0, 320, 9_000));
+        assertEquals(OfferLifecycle.State.COMPLETE, flip.state());
+        assertEquals(510, flip.sellReceivedGp());
     }
 
     @Test
-    void sellCancellationRequiresFinalFillAndMatchingInventory() {
+    void sellCancellationRequiresFinalFillMatchingInventoryAndVerifiedNetGp() {
         OfferLifecycle flip = new OfferLifecycle(4151, 0, 4);
         assertTrue(flip.startBuy(1_000));
         assertTrue(flip.observeBuy(0, 4151, 4, 400, false, 2_000));
@@ -61,9 +66,31 @@ class OfferLifecycleTest {
         assertFalse(flip.confirmSellCancelled(1, 0, true, 2, 240, 3, 7_000));
         assertTrue(flip.confirmSellCancelled(1, 0, true, 2, 240, 2, 7_000));
         assertEquals(OfferLifecycle.State.SELL_COLLECT_PENDING, flip.state());
-        assertTrue(flip.confirmSellCollected(2, 8_000));
+        assertTrue(flip.confirmSellCollected(2, 235, 8_000));
         assertEquals(OfferLifecycle.State.INVENTORY_READY, flip.state());
         assertEquals(2, flip.remainingInventory());
+        assertEquals(235, flip.sellReceivedGp());
+    }
+
+    @Test
+    void cumulativeNetSellProceedsOverflowIsRejectedWithoutMutation() {
+        OfferLifecycle flip = new OfferLifecycle(4151, 0, 2);
+        assertTrue(flip.startBuy(1_000));
+        assertTrue(flip.observeBuy(0, 4151, 2, 2_000, false, 2_000));
+        assertTrue(flip.confirmBuyCollected(2, 3_000));
+
+        assertTrue(flip.startSell(1, 4_000));
+        assertTrue(flip.observeSell(1, 4151, 1, 1, false, 5_000));
+        assertTrue(flip.confirmSellCollected(1, Long.MAX_VALUE, 6_000));
+        assertEquals(Long.MAX_VALUE, flip.sellReceivedGp());
+
+        assertTrue(flip.startSell(2, 7_000));
+        assertTrue(flip.observeSell(2, 4151, 1, 1, false, 8_000));
+        assertFalse(flip.confirmSellCollected(0, 1, 9_000));
+        assertEquals(OfferLifecycle.State.SELL_COLLECT_PENDING, flip.state());
+        assertEquals(Long.MAX_VALUE, flip.sellReceivedGp());
+        assertEquals(0, flip.remainingInventory());
+        assertEquals(8_000, flip.lastObservationMillis());
     }
 
     @Test
