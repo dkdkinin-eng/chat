@@ -10,13 +10,11 @@ import javax.inject.Inject;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
-import java.text.SimpleDateFormat;
-import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
 public class SmartFlipperOverlay extends OverlayPanel {
-    private static final Color TITLE_COLOR = Color.CYAN;
+    private static final Color ACCENT = new Color(90, 190, 150);
     private final SmartFlipperPlugin plugin;
     private final SmartFlipperConfig config;
 
@@ -30,63 +28,36 @@ public class SmartFlipperOverlay extends OverlayPanel {
 
     @Override
     public Dimension render(Graphics2D graphics) {
-        if (config == null || !config.showOverlay()) {
-            return null;
-        }
+        if (config == null || !config.showOverlay()) return null;
 
         panelComponent.getChildren().clear();
-        panelComponent.setPreferredSize(new Dimension(270, 0));
+        panelComponent.setPreferredSize(new Dimension(225, 0));
         panelComponent.getChildren().add(TitleComponent.builder()
-                .text("Smart Flipper · Indicative")
-                .color(TITLE_COLOR)
+                .text("SMART FLIPPER")
+                .color(ACCENT)
                 .build());
         panelComponent.getChildren().add(LineComponent.builder()
                 .left("Status")
                 .right(plugin.getScanStatus())
                 .build());
         panelComponent.getChildren().add(LineComponent.builder()
-                .left("GE slots (read-only)")
-                .right(plugin.getGeSlotStatus())
+                .left("Mode")
+                .right(config.capitalMode().toString())
                 .build());
 
-        long lastScan = plugin.getLastScanEpochMillis();
-        if (lastScan > 0) {
-            String time = new SimpleDateFormat("HH:mm:ss", Locale.ENGLISH).format(new Date(lastScan));
-            panelComponent.getChildren().add(LineComponent.builder()
-                    .left("Updated")
-                    .right(time)
-                    .build());
-        }
-
         List<Opportunity> candidates = plugin.getOpportunities();
-        int shown = Math.min(5, candidates.size());
+        int shown = Math.min(3, candidates.size());
         for (int i = 0; i < shown; i++) {
-            Opportunity opportunity = candidates.get(i);
-            String profit = String.format(Locale.ENGLISH, "+%,d gp (%.1f%%)",
-                    opportunity.estimatedNetProfitPerItem(), opportunity.estimatedReturnPercent());
+            Opportunity item = candidates.get(i);
             panelComponent.getChildren().add(LineComponent.builder()
-                    .left(opportunity.itemName())
-                    .right(profit)
-                    .rightColor(Color.GREEN)
-                    .build());
-            panelComponent.getChildren().add(LineComponent.builder()
-                    .left("  Buy / sell reference")
-                    .right(String.format(Locale.ENGLISH, "%,d / %,d",
-                            opportunity.estimatedBuyPrice(), opportunity.estimatedSellPrice()))
-                    .build());
-            panelComponent.getChildren().add(LineComponent.builder()
-                    .left("  5m balanced volume / limit")
-                    .right(String.format(Locale.ENGLISH, "%,d / %,d",
-                            opportunity.volume5m(), opportunity.estimatedBuyLimit()))
-                    .build());
-            panelComponent.getChildren().add(LineComponent.builder()
-                    .left("  Oldest quote")
-                    .right(opportunity.quoteAgeSeconds() + "s")
+                    .left(item.itemName())
+                    .right(String.format(Locale.ENGLISH, "+%,d gp", item.estimatedNetProfitPerItem()))
+                    .rightColor(ACCENT)
                     .build());
         }
-        if (candidates.isEmpty()) {
+        if (candidates.isEmpty() && plugin.getLastScanEpochMillis() > 0) {
             panelComponent.getChildren().add(LineComponent.builder()
-                    .left("No qualifying items")
+                    .left("No opportunities yet")
                     .build());
         }
         return super.render(graphics);
