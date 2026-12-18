@@ -37,7 +37,7 @@ public class SmartFlipperOverlay extends OverlayPanel {
         panelComponent.getChildren().clear();
         panelComponent.setPreferredSize(new Dimension(270, 0));
         panelComponent.getChildren().add(TitleComponent.builder()
-                .text("Smart Flipper · Scan Only")
+                .text("Smart Flipper · Indicative")
                 .color(TITLE_COLOR)
                 .build());
         panelComponent.getChildren().add(LineComponent.builder()
@@ -58,11 +58,17 @@ public class SmartFlipperOverlay extends OverlayPanel {
         int shown = Math.min(5, candidates.size());
         for (int i = 0; i < shown; i++) {
             Opportunity opportunity = candidates.get(i);
-            String profit = String.format(Locale.ENGLISH, "%,d gp", opportunity.estimatedNetProfitPerItem());
+            String profit = String.format(Locale.ENGLISH, "+%,d gp (%.1f%%)",
+                    opportunity.estimatedNetProfitPerItem(), opportunity.estimatedReturnPercent());
             panelComponent.getChildren().add(LineComponent.builder()
                     .left(opportunity.itemName())
                     .right(profit)
                     .rightColor(Color.GREEN)
+                    .build());
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("  5m volume / limit")
+                    .right(String.format(Locale.ENGLISH, "%,d / %,d",
+                            opportunity.volume5m(), opportunity.estimatedBuyLimit()))
                     .build());
         }
         if (candidates.isEmpty()) {
