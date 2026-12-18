@@ -152,7 +152,7 @@ final class FlipExecutionCoordinator {
                         "Shutdown requested; the empty buy offer was cleared without retry.");
             }
             Opportunity retryQuote = freshOpportunity(initial.itemId());
-            if (retryQuote != null) {
+            if (retryQuote != null && !stopRequested.get()) {
                 OptionalLong adjustedBuyPrice = OfferRetryPolicy.buyRetryPrice(initial.itemName(),
                         initial.estimatedBuyPrice(), retryQuote.estimatedSellPrice(),
                         retryAdjustmentPercent, minimumNetProfitPerItem);
