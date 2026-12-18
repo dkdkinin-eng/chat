@@ -107,7 +107,6 @@ public class SmartFlipperPlugin extends Plugin {
                     config.minimumReturnPercent());
             List<Opportunity> found = scanner.scan();
             opportunities = found;
-            updateGeSlotStatus();
             lastScanEpochMillis = System.currentTimeMillis();
             if (config.recordScanHistory() && historyWriter != null) {
                 try {
@@ -136,7 +135,7 @@ public class SmartFlipperPlugin extends Plugin {
         }
         java.util.Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = gateway.snapshot();
         if (!snapshot.isPresent()) {
-            geSlotStatus = "Unavailable / logged out";
+            geSlotStatus = "Client snapshot unavailable";
             return;
         }
         List<com.dkdkinin.smartflipper.market.OfferOwnershipReconciler.SlotObservation> observations =
