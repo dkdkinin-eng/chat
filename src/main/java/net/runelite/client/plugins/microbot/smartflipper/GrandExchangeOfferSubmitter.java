@@ -21,6 +21,8 @@ import java.util.Optional;
  * and after submission, and grants ownership only after strict verification.
  */
 final class GrandExchangeOfferSubmitter {
+    private static final long POST_SUBMIT_TIMEOUT_MILLIS = 5_000;
+    private static final long POST_SUBMIT_POLL_MILLIS = 150;
     private final GrandExchangeReadOnlyGateway readOnlyGateway;
     private final OwnedOfferLedger ownedOfferLedger;
     private final OfferOwnershipReconciler ownershipReconciler;
@@ -123,30 +125,40 @@ final class GrandExchangeOfferSubmitter {
             actionError = failure.getClass().getSimpleName() + ": " + failure.getMessage();
         }
 
-        Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> afterOptional =
-                readOnlyGateway.snapshot();
-        if (!afterOptional.isPresent()) {
-            return PlacementResult.failed("Post-submit GE snapshot unavailable. Inspect the GE manually; do not retry.");
-        }
-
         if (!requestAccepted) {
             return PlacementResult.failed("Microbot did not confirm submission. Inspect the GE manually before retrying."
                     + (actionError == null ? "" : " (" + actionError + ")"));
         }
 
-        OfferPlacementVerifier.Result verified = placementVerifier.verifyAndRegister(
-                ownedOfferLedger,
-                toPlacementObservations(before),
-                toPlacementObservations(afterOptional.get()),
-                itemId, side, quantity, price, targetSlot, System.currentTimeMillis());
-
-        if (!verified.success()) {
-            return PlacementResult.failed("Offer not safely verified: " + verified.failure()
-                    + (actionError == null ? "" : " (" + actionError + ")"));
+        long deadline = System.nanoTime()
+                + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(POST_SUBMIT_TIMEOUT_MILLIS);
+        while (System.nanoTime() < deadline) {
+            Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> afterOptional =
+                    readOnlyGateway.snapshot();
+            if (afterOptional.isPresent()) {
+                OfferPlacementVerifier.Result verified = placementVerifier.verifyAndRegister(
+                        ownedOfferLedger,
+                        toPlacementObservations(before),
+                        toPlacementObservations(afterOptional.get()),
+                        itemId, side, quantity, price, targetSlot, System.currentTimeMillis());
+                if (verified.success()) {
+                    return new PlacementResult(true, verified.slot(), true,
+                            "Microbot confirmed submission and the exact offer appeared in the expected slot.");
+                }
+                if (verified.failure() != OfferPlacementVerifier.Failure.NO_NEW_OFFER
+                        && verified.failure() != OfferPlacementVerifier.Failure.INVALID_SNAPSHOT) {
+                    return PlacementResult.failed("Offer not safely verified: " + verified.failure()
+                            + ". Inspect the GE manually; do not retry.");
+                }
+            }
+            try {
+                Thread.sleep(POST_SUBMIT_POLL_MILLIS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return PlacementResult.failed("Interrupted while confirming the new GE offer. Inspect the GE manually.");
+            }
         }
-
-        return new PlacementResult(true, verified.slot(), true,
-                "Microbot confirmed submission and the exact offer appeared in the expected slot.");
+        return PlacementResult.failed("No matching new offer appeared within the confirmation window. Inspect the GE manually; do not retry blindly.");
     }
 
     private int firstEmptySlot(List<GrandExchangeReadOnlyGateway.SlotSnapshot> slots) {
