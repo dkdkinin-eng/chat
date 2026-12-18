@@ -90,13 +90,16 @@ final class GrandExchangeOwnedOfferController {
         // This is deliberately slot-specific; no collect-all helper is used.
         Rs2GrandExchange.collectOffer(GrandExchangeSlots.values()[slot], false);
 
+        if (!waitForEmptySlot(slot)) {
+            return Result.failed("The owned slot did not become empty; ownership remains tracked.");
+        }
         Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> afterOptional = gateway.snapshot();
         if (!afterOptional.isPresent()) {
             return Result.failed("Post-collection snapshot unavailable; ownership remains tracked.");
         }
         GrandExchangeReadOnlyGateway.SlotSnapshot after = afterOptional.get().get(slot);
         if (after.isOccupied()) {
-            return Result.failed("The owned slot is still occupied; ownership remains tracked.");
+            return Result.failed("The slot changed after collection; ownership remains tracked.");
         }
 
         Optional<Integer> inventoryAfter = inventoryCount(itemId);
@@ -113,6 +116,7 @@ final class GrandExchangeOwnedOfferController {
 
     private boolean abortSpecificSlot(int slot) {
         Optional<WidgetTarget> target = Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            if (!Rs2Widget.isWidgetVisible(InterfaceID.GE_OFFERS, 7 + slot)) return null;
             Widget widget = Rs2Widget.getWidget(InterfaceID.GE_OFFERS, 7 + slot);
             if (widget == null) return null;
             Rectangle bounds = widget.getBounds();
@@ -154,6 +158,21 @@ final class GrandExchangeOwnedOfferController {
                 if (!matches(current, itemId, side)) return false;
                 if (isTerminal(current.getState())) return true;
             }
+            try {
+                Thread.sleep(POLL_INTERVAL_MILLIS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private boolean waitForEmptySlot(int slot) {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CANCEL_TIMEOUT_MILLIS);
+        while (System.nanoTime() < deadline) {
+            Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = gateway.snapshot();
+            if (snapshot.isPresent() && !snapshot.get().get(slot).isOccupied()) return true;
             try {
                 Thread.sleep(POLL_INTERVAL_MILLIS);
             } catch (InterruptedException interrupted) {
