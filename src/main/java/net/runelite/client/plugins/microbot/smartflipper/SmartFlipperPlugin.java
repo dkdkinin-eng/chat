@@ -82,6 +82,7 @@ public class SmartFlipperPlugin extends Plugin {
 
     private void scanSafely() {
         if (config == null || !config.scanEnabled()) {
+            opportunities = List.of();
             scanStatus = "Scanner paused in settings";
             return;
         }
@@ -94,11 +95,13 @@ public class SmartFlipperPlugin extends Plugin {
             List<Opportunity> found = scanner.scan();
             opportunities = found;
             lastScanEpochMillis = System.currentTimeMillis();
-            scanStatus = found.size() + " qualifying members items";
+            scanStatus = found.size() + " candidate items";
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
+            opportunities = List.of();
             scanStatus = "Scan interrupted";
         } catch (IOException | RuntimeException failure) {
+            opportunities = List.of();
             scanStatus = "Market data unavailable: " + failure.getMessage();
             log.warn("Smart Flipper market scan failed: {}", failure.getMessage());
         }
