@@ -131,8 +131,73 @@ final class FlipExecutionCoordinator {
         }
 
         if (buyCollection.getFilledQuantity() == 0) {
-            return new ExecutionResult(Status.NO_FILL, 0, 0, 0, 0, 0,
-                    "No items were bought; the owned offer was cleared and its slot released.");
+            Opportunity retryQuote = freshOpportunity(initial.itemId());
+            if (retryQuote != null) {
+                OptionalLong adjustedBuyPrice = OfferRetryPolicy.buyRetryPrice(initial.itemName(),
+                        initial.estimatedBuyPrice(), retryQuote.estimatedSellPrice(),
+                        retryAdjustmentPercent, minimumNetProfitPerItem);
+                if (adjustedBuyPrice.isPresent()) {
+                    long retryPrice = Math.max(adjustedBuyPrice.getAsLong(),
+                            retryQuote.estimatedBuyPrice());
+                    long retryNetPerItem = retryQuote.estimatedSellPrice()
+                            - retryQuote.estimatedTax() - retryPrice;
+                    long retryQuantity = retryPrice > 0
+                            ? Math.min(plan.quantity(), Math.min(retryQuote.estimatedBuyLimit(),
+                                    plan.maximumSpend() / retryPrice))
+                            : 0;
+                    int retrySlot = firstEmptySlot();
+                    if (retryNetPerItem >= minimumNetProfitPerItem
+                            && retryPrice <= Integer.MAX_VALUE && retryQuantity > 0
+                            && retryQuantity <= Integer.MAX_VALUE && retrySlot >= 0) {
+                        OfferLifecycle retryLifecycle = new OfferLifecycle(
+                                retryQuote.itemId(), retrySlot, retryQuantity);
+                        if (!retryLifecycle.startBuy(nextTimestamp(retryLifecycle))) {
+                            return ExecutionResult.failed(Status.RECOVERY_REQUIRED,
+                                    "Could not initialize the bounded buy retry.");
+                        }
+                        GrandExchangeOfferSubmitter.PlacementResult retryPlacement =
+                                submitter.placeBuy(retryQuote.itemName(), retryQuote.itemId(),
+                                        retrySlot, (int) retryQuantity, (int) retryPrice);
+                        if (!retryPlacement.isConfirmed()) {
+                            retryLifecycle.requireRecovery();
+                            return ExecutionResult.failed(Status.RECOVERY_REQUIRED,
+                                    retryPlacement.getMessage());
+                        }
+                        if (!waitSeconds(OfferRetryPolicy.FINAL_WAIT_SECONDS)
+                                || !retryLifecycle.requestBuyCancel(nextTimestamp(retryLifecycle))) {
+                            retryLifecycle.requireRecovery();
+                            return ExecutionResult.failed(Status.RECOVERY_REQUIRED,
+                                    "Bounded buy retry was interrupted before cancellation.");
+                        }
+                        GrandExchangeOwnedOfferController.Result retryCollection =
+                                controller.cancelAndCollect(retryPlacement.getSlot(), retryQuote.itemId(),
+                                        com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side.BUY);
+                        if (!retryCollection.isSuccess()
+                                || !retryLifecycle.confirmBuyCancelled(retryPlacement.getSlot(), 0, true,
+                                        retryCollection.getFilledQuantity(),
+                                        retryCollection.getTransactedGp(), nextTimestamp(retryLifecycle))) {
+                            retryLifecycle.requireRecovery();
+                            return ExecutionResult.failed(Status.RECOVERY_REQUIRED,
+                                    retryCollection.isSuccess()
+                                            ? "Buy retry fills did not reconcile."
+                                            : retryCollection.getMessage());
+                        }
+                        if (retryCollection.getFilledQuantity() > 0) {
+                            lifecycle = retryLifecycle;
+                            buyCollection = retryCollection;
+                            buyQuantity = retryQuantity;
+                            initial = retryQuote;
+                        } else {
+                            return new ExecutionResult(Status.NO_FILL, 0, 0, 0, 0, 0,
+                                    "Both bounded buy attempts were cleared without a fill.");
+                        }
+                    }
+                }
+            }
+            if (buyCollection.getFilledQuantity() == 0) {
+                return new ExecutionResult(Status.NO_FILL, 0, 0, 0, 0, 0,
+                        "No items were bought; the owned offer was cleared and its slot released.");
+            }
         }
         if (!lifecycle.confirmBuyCollected(buyCollection.getItemQuantityDelta(), nextTimestamp(lifecycle))) {
             lifecycle.requireRecovery();
