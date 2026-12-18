@@ -8,13 +8,21 @@ import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.ui.overlay.OverlayManager;
+import com.dkdkinin.smartflipper.market.FlipPlanBuilder;
 import com.dkdkinin.smartflipper.market.MarketScanner;
 import com.dkdkinin.smartflipper.market.Opportunity;
 import com.dkdkinin.smartflipper.market.WikiPriceClient;
+import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.util.grandexchange.Rs2GrandExchange;
+import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
+import java.util.Optional;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -57,6 +65,11 @@ public class SmartFlipperPlugin extends Plugin {
     private volatile List<Opportunity> opportunities = List.of();
     private volatile String scanStatus = "Waiting for first scan";
     private volatile long lastScanEpochMillis;
+    private volatile boolean executionPaused;
+    private volatile boolean geSnapshotValid;
+    private volatile long foreignOfferCount;
+    private volatile long mismatchedOfferCount;
+    private Path recoveryFlagPath;
 
     @Provides
     SmartFlipperConfig provideConfig(ConfigManager configManager) {
@@ -69,6 +82,8 @@ public class SmartFlipperPlugin extends Plugin {
         priceClient = new WikiPriceClient("SmartFlipper/0.1.0 (github.com/dkdkinin-eng/chat)");
         Path historyDirectory = Paths.get(System.getProperty("user.home"),
                 ".microbot", "smartflipper");
+        recoveryFlagPath = historyDirectory.resolve("recovery-required.flag");
+        executionPaused = Files.exists(recoveryFlagPath);
         historyWriter = new ScanHistoryWriter(historyDirectory, 20);
         geGateway = new GrandExchangeReadOnlyGateway();
         ownedOfferLedger = new com.dkdkinin.smartflipper.market.OwnedOfferLedger();
@@ -84,7 +99,10 @@ public class SmartFlipperPlugin extends Plugin {
             return thread;
         });
         scheduleScanner();
-        log.info("Smart Flipper started in scan-only mode. No Grand Exchange offers will be placed.");
+        if (executionPaused) {
+            log.warn("Live trading paused: recovery flag exists at {}", recoveryFlagPath);
+        }
+        log.info("Smart Flipper started. Live trading is opt-in and disabled by default.");
     }
 
     private void scheduleScanner() {
@@ -125,6 +143,7 @@ public class SmartFlipperPlugin extends Plugin {
                 }
             }
             scanStatus = found.size() + " candidate items";
+            maybeExecute(found);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             opportunities = List.of();
@@ -139,11 +158,13 @@ public class SmartFlipperPlugin extends Plugin {
     private void updateGeSlotStatus() {
         GrandExchangeReadOnlyGateway gateway = geGateway;
         if (gateway == null) {
+            geSnapshotValid = false;
             geSlotStatus = "Not available";
             return;
         }
         java.util.Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = gateway.snapshot();
         if (!snapshot.isPresent()) {
+            geSnapshotValid = false;
             geSlotStatus = "Client snapshot unavailable";
             return;
         }
@@ -166,6 +187,7 @@ public class SmartFlipperPlugin extends Plugin {
             reconciled = ownershipReconciler.reconcile(ownedOfferLedger, observations);
         }
         if (!reconciled.validSnapshot()) {
+            geSnapshotValid = false;
             geSlotStatus = "Snapshot rejected";
             return;
         }
@@ -182,8 +204,89 @@ public class SmartFlipperPlugin extends Plugin {
         long mismatched = reconciled.slots().stream()
                 .filter(slot -> slot.status() == com.dkdkinin.smartflipper.market.OfferOwnershipReconciler.Status.OWNED_MISMATCH)
                 .count();
+        foreignOfferCount = foreign;
+        mismatchedOfferCount = mismatched;
+        geSnapshotValid = true;
         geSlotStatus = occupied + " occupied / " + (8 - occupied)
                 + " free; owned " + owned + ", foreign " + foreign + ", mismatch " + mismatched;
+    }
+
+    private void maybeExecute(List<Opportunity> found) {
+        if (!config.liveTradingEnabled() || executionCoordinator == null) return;
+        if (executionPaused) {
+            scanStatus = "Live trading paused: manual recovery required. See recovery-required.flag.";
+            return;
+        }
+        if (!geSnapshotValid || foreignOfferCount > 0 || mismatchedOfferCount > 0) {
+            scanStatus = "Live trading waiting: clear foreign/mismatched GE offers and refresh slot audit.";
+            return;
+        }
+        if (!Microbot.isLoggedIn()) {
+            scanStatus = "Live trading waiting for login.";
+            return;
+        }
+        if (!Rs2GrandExchange.isOpen() || Rs2GrandExchange.isOfferScreenOpen()) {
+            scanStatus = "Live trading waiting for the GE overview to be open.";
+            return;
+        }
+        if (Microbot.getClientThread() == null) {
+            scanStatus = "Live trading unavailable: client thread is not ready.";
+            return;
+        }
+
+        Optional<Integer> inventoryGp = Microbot.getClientThread()
+                .runOnClientThreadOptional(() -> Rs2Inventory.count(995));
+        if (!inventoryGp.isPresent() || inventoryGp.get() <= 0) {
+            scanStatus = "Live trading: no GP available in inventory.";
+            return;
+        }
+        long budget = Math.min((long) inventoryGp.get(), config.maxGpPerTrade());
+        FlipPlanBuilder.Plan selectedPlan = null;
+        for (Opportunity opportunity : found) {
+            Optional<FlipPlanBuilder.Plan> plan = FlipPlanBuilder.build(
+                    opportunity, budget, config.minimumNetProfitPerItem());
+            if (plan.isPresent()) {
+                selectedPlan = plan.get();
+                break;
+            }
+        }
+        if (selectedPlan == null) {
+            scanStatus = "Live trading: no candidate meets capital and profit limits.";
+            return;
+        }
+
+        try {
+            scanStatus = "Live trading: executing one bounded flip for "
+                    + selectedPlan.opportunity().itemName();
+            FlipExecutionCoordinator.ExecutionResult result = executionCoordinator.executeOne(
+                    selectedPlan, config.minimumNetProfitPerItem());
+            scanStatus = "Live trade " + result.getStatus() + ": " + result.getMessage();
+            log.info("Smart Flipper execution {}: {}", result.getStatus(), result.getMessage());
+            if (result.getStatus() == FlipExecutionCoordinator.Status.RECOVERY_REQUIRED
+                    || result.getStatus() == FlipExecutionCoordinator.Status.INVENTORY_HELD
+                    || result.getStatus() == FlipExecutionCoordinator.Status.PARTIAL_UNSOLD) {
+                pauseExecution(result.getMessage());
+            }
+        } catch (RuntimeException failure) {
+            pauseExecution("Unexpected execution error: " + failure.getMessage());
+            log.error("Smart Flipper stopped live trading after an unexpected error", failure);
+        }
+    }
+
+    private void pauseExecution(String reason) {
+        executionPaused = true;
+        scanStatus = "Live trading paused for manual recovery: " + reason;
+        if (recoveryFlagPath != null) {
+            try {
+                Path parent = recoveryFlagPath.getParent();
+                if (parent != null) Files.createDirectories(parent);
+                Files.write(recoveryFlagPath, reason.getBytes(StandardCharsets.UTF_8),
+                        StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
+                        StandardOpenOption.WRITE);
+            } catch (IOException failure) {
+                log.error("Could not persist Smart Flipper recovery flag: {}", failure.getMessage());
+            }
+        }
     }
 
     String getGeSlotStatus() {
@@ -204,8 +307,10 @@ public class SmartFlipperPlugin extends Plugin {
 
     @Override
     protected void shutDown() {
+        if (executionCoordinator != null) executionCoordinator.requestStop();
         if (scannerExecutor != null) {
-            scannerExecutor.shutdownNow();
+            if (scanTask != null) scanTask.cancel(false);
+            scannerExecutor.shutdown();
             scannerExecutor = null;
             scanTask = null;
         }
@@ -215,17 +320,15 @@ public class SmartFlipperPlugin extends Plugin {
         offerSubmitter = null;
         offerController = null;
         executionCoordinator = null;
-        if (ownedOfferLedger != null) {
-            synchronized (ownedOfferLedger) {
-                ownedOfferLedger.clear();
-            }
-        }
         ownedOfferLedger = null;
         ownershipReconciler = null;
         geSlotStatus = "Stopped";
         opportunities = List.of();
         scanStatus = "Stopped";
         lastScanEpochMillis = 0;
+        geSnapshotValid = false;
+        foreignOfferCount = 0;
+        mismatchedOfferCount = 0;
         overlayManager.remove(overlay);
     }
 }
