@@ -125,26 +125,27 @@ public final class OfferLifecycle {
                 || receivedGp < activeSellReceivedGp
                 || (soldQuantity == 0 && receivedGp != 0)
                 || (soldQuantity > 0 && receivedGp == 0)) return false;
+
         long nextSellFilled = sellFilled;
         if (!offerActive) {
             try {
                 nextSellFilled = Math.addExact(sellFilled, soldQuantity);
-                nextSellReceivedGp = Math.addExact(sellReceivedGp, receivedGp);
             } catch (ArithmeticException overflow) {
                 return false;
             }
         }
+
         lastObservationMillis = observedAtMillis;
         if (offerActive) {
             activeSellFilled = soldQuantity;
             activeSellReceivedGp = receivedGp;
         } else {
+            // Proceeds are committed only after collection verifies actual net GP.
             sellFilled = nextSellFilled;
-            sellReceivedGp = nextSellReceivedGp;
             remainingInventory -= soldQuantity;
             activeSellFilled = 0;
             activeSellReceivedGp = 0;
-            state = remainingInventory > 0 ? State.SELL_COLLECT_PENDING : State.COMPLETE;
+            state = State.SELL_COLLECT_PENDING;
         }
         return true;
     }
@@ -170,27 +171,34 @@ public final class OfferLifecycle {
                 || (finalSoldQuantity > 0 && finalReceivedGp == 0)) return false;
         long expectedRemaining = remainingInventory - finalSoldQuantity;
         if (inventoryQuantity != expectedRemaining) return false;
+
         final long nextSellFilled;
-        final long nextSellReceivedGp;
         try {
             nextSellFilled = Math.addExact(sellFilled, finalSoldQuantity);
-            nextSellReceivedGp = Math.addExact(sellReceivedGp, finalReceivedGp);
         } catch (ArithmeticException overflow) {
             return false;
         }
         sellFilled = nextSellFilled;
-        sellReceivedGp = nextSellReceivedGp;
         activeSellFilled = 0;
         activeSellReceivedGp = 0;
         remainingInventory = inventoryQuantity;
         lastObservationMillis = observedAtMillis;
-        state = remainingInventory > 0 ? State.SELL_COLLECT_PENDING : State.COMPLETE;
+        state = State.SELL_COLLECT_PENDING;
         return true;
     }
 
-    public synchronized boolean confirmSellCollected(long inventoryQuantity, long observedAtMillis) {
+    /** Commit actual net GP only after the slot-specific collection is verified. */
+    public synchronized boolean confirmSellCollected(long inventoryQuantity, long netReceivedGp,
+                                                      long observedAtMillis) {
         if (state != State.SELL_COLLECT_PENDING || inventoryQuantity != remainingInventory
-                || !validTime(observedAtMillis)) return false;
+                || netReceivedGp < 0 || !validTime(observedAtMillis)) return false;
+        final long nextSellReceivedGp;
+        try {
+            nextSellReceivedGp = Math.addExact(sellReceivedGp, netReceivedGp);
+        } catch (ArithmeticException overflow) {
+            return false;
+        }
+        sellReceivedGp = nextSellReceivedGp;
         lastObservationMillis = observedAtMillis;
         state = inventoryQuantity > 0 ? State.INVENTORY_READY : State.COMPLETE;
         return true;
