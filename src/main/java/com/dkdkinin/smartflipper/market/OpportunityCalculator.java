@@ -46,8 +46,7 @@ public final class OpportunityCalculator {
             return Optional.empty();
         }
 
-        // OSRS GE tax is 2% of the sale price, capped at 5m GP.
-        long tax = Math.min(5_000_000L, (long) Math.floor(sell * 0.02d));
+        long tax = GrandExchangeTax.calculate(itemName, sell);
         long net = sell - buy - tax;
         if (net <= 0) {
             return Optional.empty();
