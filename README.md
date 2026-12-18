@@ -62,7 +62,7 @@ When enabled, Smart Flipper appends the top 20 candidates from each successful s
 - Partial buy fills are collected and sized from actual spend. Partial sell fills return the unsold items; if any remain after the single retry, trading pauses.
 - Sell proceeds are measured from the actual GP increase after slot-specific collection. The offer's raw transaction counter is not treated as take-home GP.
 - Actual execution outcomes are saved as `~/.microbot/smartflipper/executions-YYYY-MM-DD.csv`, separate from indicative scan snapshots.
-- A recovery pause is persisted at `~/.microbot/smartflipper/recovery-required.flag`. Inspect the GE and inventory manually before deleting this file and restarting the plugin.
+- A recovery pause is persisted at `~/.microbot/smartflipper/recovery-required.flag`. An `execution-in-progress.flag` is written before any offer so a crash is also detected on restart. Inspect the GE and inventory manually before deleting both files and restarting the plugin.
 - Live mode uses inventory coins only, with a configurable per-trade cap. Bank withdrawals and automatic walking to the GE are not implemented yet.
 - Automation can carry account risk and may be restricted by Jagex rules. Check the current game rules before enabling it.
 
