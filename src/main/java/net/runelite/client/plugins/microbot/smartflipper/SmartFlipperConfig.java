@@ -23,6 +23,13 @@ public interface SmartFlipperConfig extends Config {
             position = 0)
     default CapitalMode capitalMode() { return CapitalMode.LOW_GP; }
 
+    @ConfigItem(
+            keyName = "liveTradingEnabled",
+            name = "Enable live trading",
+            description = "Allow real GE offers. Leave off while testing the scanner and navigation.",
+            position = 1)
+    default boolean liveTradingEnabled() { return false; }
+
     // Fixed conservative defaults, intentionally kept out of the settings panel.
     default boolean scanEnabled() { return true; }
     default int scanIntervalSeconds() { return 60; }
@@ -31,7 +38,6 @@ public interface SmartFlipperConfig extends Config {
     default double minimumReturnPercent() { return 1.0; }
     default boolean recordScanHistory() { return true; }
     default boolean showOverlay() { return true; }
-    default boolean liveTradingEnabled() { return false; }
     default int maxGpPerTrade() {
         switch (capitalMode()) {
             case MEDIUM_GP: return 99_999;
