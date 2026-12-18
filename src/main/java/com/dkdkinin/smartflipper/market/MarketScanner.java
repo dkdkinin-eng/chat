@@ -26,7 +26,7 @@ public final class MarketScanner {
     public List<Opportunity> scan() throws IOException, InterruptedException {
         Map<Integer, PriceSnapshot> prices = client.fetchLatest();
         Map<Integer, Long> volumes = client.fetchFiveMinuteVolume();
-        JsonArray mapping = client.fetchMapping().getAsJsonArray();
+        JsonArray mapping = client.fetchMapping();
         List<Opportunity> results = new ArrayList<>();
         for (JsonElement element : mapping) {
             JsonObject item = element.getAsJsonObject();
