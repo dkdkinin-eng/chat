@@ -13,6 +13,8 @@ import com.dkdkinin.smartflipper.market.Opportunity;
 import com.dkdkinin.smartflipper.market.WikiPriceClient;
 
 import java.io.IOException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -43,6 +45,7 @@ public class SmartFlipperPlugin extends Plugin {
 
     private ScheduledExecutorService scannerExecutor;
     private WikiPriceClient priceClient;
+    private ScanHistoryWriter historyWriter;
     private ScheduledFuture<?> scanTask;
     private volatile List<Opportunity> opportunities = List.of();
     private volatile String scanStatus = "Waiting for first scan";
@@ -57,6 +60,9 @@ public class SmartFlipperPlugin extends Plugin {
     protected void startUp() {
         overlayManager.add(overlay);
         priceClient = new WikiPriceClient("SmartFlipper/0.1.0 (github.com/dkdkinin-eng/chat)");
+        Path historyDirectory = Paths.get(System.getProperty("user.home"),
+                ".microbot", "smartflipper");
+        historyWriter = new ScanHistoryWriter(historyDirectory, 20);
         scannerExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread thread = new Thread(r, "SmartFlipper-MarketScanner");
             thread.setDaemon(true);
@@ -95,6 +101,13 @@ public class SmartFlipperPlugin extends Plugin {
             List<Opportunity> found = scanner.scan();
             opportunities = found;
             lastScanEpochMillis = System.currentTimeMillis();
+            if (config.recordScanHistory() && historyWriter != null) {
+                try {
+                    historyWriter.record(found, lastScanEpochMillis);
+                } catch (IOException historyFailure) {
+                    log.warn("Could not save Smart Flipper scan history: {}", historyFailure.getMessage());
+                }
+            }
             scanStatus = found.size() + " candidate items";
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
@@ -127,6 +140,7 @@ public class SmartFlipperPlugin extends Plugin {
             scanTask = null;
         }
         priceClient = null;
+        historyWriter = null;
         opportunities = List.of();
         scanStatus = "Stopped";
         lastScanEpochMillis = 0;
