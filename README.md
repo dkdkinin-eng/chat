@@ -10,6 +10,7 @@ An OSRS Grand Exchange scanner being developed as a Microbot plugin.
 - Cross-checks latest transaction prices against five-minute averages, rounding the buy reference up and sell reference down to avoid optimistic spreads.
 - Uses the lower of instant-buy and instant-sell trade volume as a conservative liquidity filter, so one-sided spikes do not inflate liquidity.
 - Estimates net margin after GE tax and ranks candidates.
+- Includes tested buy-fill accounting that separates filled quantity from the unfilled remainder and calculates average acquisition cost from actual spend, rounding up conservatively.
 - Includes a tested, conservative bankroll-tier policy for the future execution planner: below 1,000 GP it allows one candidate and a 25-second offer window; larger bankroll tiers gradually permit more concurrent offers and shorter waits. This policy is not yet connected to live trading.
 - Displays conservative buy/sell references, net GP, ROI, two-sided five-minute volume, buy limit, and quote age in the Microbot overlay.
 
@@ -50,7 +51,7 @@ When enabled, Smart Flipper appends the top 20 candidates from each successful s
 
 1. Confirm the plugin compiles and loads on the target Microbot client.
 2. Validate price signals against successive snapshots; do not treat a historical high/low print as an executable quote or a simulated fill.
-3. Add paper trading with conservative fill assumptions and tracked realised/unrealised P&L.
+3. Extend the tested fill-accounting primitives to live slot reconciliation and partial-fill recovery; then add paper trading with conservative fill assumptions and tracked realised/unrealised P&L.
 4. Improve ranking for expected GP/hour, liquidity on both sides, capital lock-up, buy limits, and fill likelihood.
 5. Implement a bounded offer state machine: inspect actual GE slot state, wait 7 seconds (configurable within 5–10), reprice once by a small step only when a fresh price check preserves the minimum after-tax profit, wait another 5 seconds, then cancel/confirm slot release and move on. The pure retry-price guard is implemented and tested; live offer interaction is not yet enabled. Never retry based only on a timer without confirming whether the offer partially or fully filled.
 6. Only after paper-trading validation, consider controlled live trading with manual approval and strict spend/loss limits.
