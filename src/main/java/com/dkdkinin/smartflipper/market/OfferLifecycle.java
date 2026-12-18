@@ -29,6 +29,8 @@ public final class OfferLifecycle {
     private long sellFilled;
     private int sellSlot = -1;
     private long sellReceivedGp;
+    private long activeSellFilled;
+    private long activeSellReceivedGp;
     private long remainingInventory;
     private long lastObservationMillis;
 
@@ -107,6 +109,8 @@ public final class OfferLifecycle {
         if (state != State.INVENTORY_READY || sellSlot < 0 || sellSlot > 7
                 || sellSlot == buySlot || !validTime(observedAtMillis)) return false;
         lastObservationMillis = observedAtMillis;
+        activeSellFilled = 0;
+        activeSellReceivedGp = 0;
         this.sellSlot = sellSlot;
         state = State.SELL_PENDING;
         return true;
@@ -117,14 +121,19 @@ public final class OfferLifecycle {
                                             long receivedGp, boolean offerActive, long observedAtMillis) {
         if (state != State.SELL_PENDING || sellSlot != this.sellSlot
                 || !matches(sellSlot, observedItemId, this.sellSlot) || !validTime(observedAtMillis)) return false;
-        if (soldQuantity < sellFilled || soldQuantity > remainingInventory || receivedGp < sellReceivedGp
+        if (soldQuantity < activeSellFilled || soldQuantity > remainingInventory
+                || receivedGp < activeSellReceivedGp
                 || (soldQuantity == 0 && receivedGp != 0)
                 || (soldQuantity > 0 && receivedGp == 0)) return false;
-        sellFilled = soldQuantity;
-        sellReceivedGp = receivedGp;
+        activeSellFilled = soldQuantity;
+        activeSellReceivedGp = receivedGp;
         lastObservationMillis = observedAtMillis;
         if (!offerActive) {
-            remainingInventory -= sellFilled;
+            sellFilled += activeSellFilled;
+            sellReceivedGp += activeSellReceivedGp;
+            remainingInventory -= activeSellFilled;
+            activeSellFilled = 0;
+            activeSellReceivedGp = 0;
             state = remainingInventory > 0 ? State.SELL_COLLECT_PENDING : State.COMPLETE;
         }
         return true;
@@ -145,13 +154,17 @@ public final class OfferLifecycle {
         if (state != State.SELL_CANCEL_PENDING || slot != sellSlot
                 || !slotConfirmedEmpty || observedItemId != 0
                 || !validTime(observedAtMillis)) return false;
-        if (finalSoldQuantity < sellFilled || finalSoldQuantity > remainingInventory
-                || finalReceivedGp < sellReceivedGp
+        if (finalSoldQuantity < activeSellFilled || finalSoldQuantity > remainingInventory
+                || finalReceivedGp < activeSellReceivedGp
                 || (finalSoldQuantity == 0 && finalReceivedGp != 0)
                 || (finalSoldQuantity > 0 && finalReceivedGp == 0)) return false;
-        sellFilled = finalSoldQuantity;
-        sellReceivedGp = finalReceivedGp;
-        long expectedRemaining = remainingInventory - sellFilled;
+        activeSellFilled = finalSoldQuantity;
+        activeSellReceivedGp = finalReceivedGp;
+        long expectedRemaining = remainingInventory - activeSellFilled;
+        sellFilled += activeSellFilled;
+        sellReceivedGp += activeSellReceivedGp;
+        activeSellFilled = 0;
+        activeSellReceivedGp = 0;
         if (inventoryQuantity != expectedRemaining) return false;
         remainingInventory = inventoryQuantity;
         lastObservationMillis = observedAtMillis;
