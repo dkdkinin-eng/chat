@@ -265,7 +265,8 @@ public class SmartFlipperPlugin extends Plugin {
             log.info("Smart Flipper execution {}: {}", result.getStatus(), result.getMessage());
             if (result.getStatus() == FlipExecutionCoordinator.Status.RECOVERY_REQUIRED
                     || result.getStatus() == FlipExecutionCoordinator.Status.INVENTORY_HELD
-                    || result.getStatus() == FlipExecutionCoordinator.Status.PARTIAL_UNSOLD) {
+                    || result.getStatus() == FlipExecutionCoordinator.Status.PARTIAL_UNSOLD
+                    || result.getStatus() == FlipExecutionCoordinator.Status.PROFIT_FLOOR_BREACH) {
                 pauseExecution(result.getMessage());
             }
         } catch (RuntimeException failure) {
