@@ -107,7 +107,7 @@ public final class OfferLifecycle {
 
     public synchronized boolean startSell(int sellSlot, long observedAtMillis) {
         if (state != State.INVENTORY_READY || sellSlot < 0 || sellSlot > 7
-                || sellSlot == buySlot || !validTime(observedAtMillis)) return false;
+                || !validTime(observedAtMillis)) return false;
         lastObservationMillis = observedAtMillis;
         activeSellFilled = 0;
         activeSellReceivedGp = 0;
