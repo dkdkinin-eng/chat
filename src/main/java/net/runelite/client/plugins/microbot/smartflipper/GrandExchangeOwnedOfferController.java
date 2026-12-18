@@ -65,7 +65,7 @@ final class GrandExchangeOwnedOfferController {
             return Result.failed("The live GE slot details no longer match the ownership ledger.");
         }
 
-        Optional<Integer> inventoryBefore = inventoryCount(itemId);
+        Optional<Long> inventoryBefore = inventoryQuantityIncludingNotes(itemId);
         if (!inventoryBefore.isPresent()) return Result.failed("Could not read inventory before collection.");
 
         if (isActive(before.getState())) {
@@ -105,13 +105,13 @@ final class GrandExchangeOwnedOfferController {
             return Result.failed("The slot changed after collection; ownership remains tracked.");
         }
 
-        Optional<Integer> inventoryAfter = inventoryCount(itemId);
+        Optional<Long> inventoryAfter = inventoryQuantityIncludingNotes(itemId);
         boolean released = ledger.releaseAfterConfirmedEmpty(slot, true);
         if (!released) {
             return Result.failed("Slot is empty, but the ownership ledger could not be reconciled.");
         }
         if (!inventoryAfter.isPresent()
-                || (long) inventoryAfter.get() - inventoryBefore.get() != expectedItemDelta) {
+                || inventoryAfter.get() - inventoryBefore.get() != expectedItemDelta) {
             return Result.failed("Slot cleared, but collected item quantity did not match the offer fills; manual recovery required.");
         }
         return new Result(true, slot, "Owned offer cancelled/collected and empty slot confirmed.");
@@ -186,8 +186,20 @@ final class GrandExchangeOwnedOfferController {
         return false;
     }
 
-    private Optional<Integer> inventoryCount(int itemId) {
-        return Microbot.getClientThread().runOnClientThreadOptional(() -> Rs2Inventory.count(itemId));
+    private Optional<Long> inventoryQuantityIncludingNotes(int itemId) {
+        return Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            int unnotedCount = Rs2Inventory.count(itemId);
+            if (Microbot.getRs2ItemManager() == null) return null;
+            net.runelite.api.ItemComposition composition =
+                    Microbot.getRs2ItemManager().getItemComposition(itemId);
+            if (composition == null) return null;
+            int linkedNoteId = composition.getLinkedNoteId();
+            long total = unnotedCount;
+            if (linkedNoteId > 0 && linkedNoteId != itemId) {
+                total += Rs2Inventory.count(linkedNoteId);
+            }
+            return total;
+        });
     }
 
     private boolean matchesOwned(GrandExchangeReadOnlyGateway.SlotSnapshot snapshot,
