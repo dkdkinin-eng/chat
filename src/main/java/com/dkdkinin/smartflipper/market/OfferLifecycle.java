@@ -161,11 +161,11 @@ public final class OfferLifecycle {
         activeSellFilled = finalSoldQuantity;
         activeSellReceivedGp = finalReceivedGp;
         long expectedRemaining = remainingInventory - activeSellFilled;
+        if (inventoryQuantity != expectedRemaining) return false;
         sellFilled += activeSellFilled;
         sellReceivedGp += activeSellReceivedGp;
         activeSellFilled = 0;
         activeSellReceivedGp = 0;
-        if (inventoryQuantity != expectedRemaining) return false;
         remainingInventory = inventoryQuantity;
         lastObservationMillis = observedAtMillis;
         state = remainingInventory > 0 ? State.SELL_COLLECT_PENDING : State.COMPLETE;
