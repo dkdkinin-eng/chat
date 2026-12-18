@@ -79,7 +79,7 @@ final class FlipExecutionCoordinator {
         }
 
         OfferLifecycle lifecycle = new OfferLifecycle(initial.itemId(), buySlot, plan.quantity());
-        if (!lifecycle.startBuy(now())) {
+        if (!lifecycle.startBuy(nextTimestamp(lifecycle))) {
             return ExecutionResult.failed(Status.RECOVERY_REQUIRED, "Could not initialize buy lifecycle.");
         }
 
@@ -95,7 +95,7 @@ final class FlipExecutionCoordinator {
             lifecycle.requireRecovery();
             return ExecutionResult.failed(Status.RECOVERY_REQUIRED, "Interrupted while waiting on the buy offer.");
         }
-        if (!lifecycle.requestBuyCancel(now())) {
+        if (!lifecycle.requestBuyCancel(nextTimestamp(lifecycle))) {
             lifecycle.requireRecovery();
             return ExecutionResult.failed(Status.RECOVERY_REQUIRED, "Could not transition buy offer to cancellation.");
         }
@@ -108,7 +108,7 @@ final class FlipExecutionCoordinator {
             return ExecutionResult.failed(Status.RECOVERY_REQUIRED, buyCollection.getMessage());
         }
         if (!lifecycle.confirmBuyCancelled(buyPlacement.getSlot(), 0, true,
-                buyCollection.getFilledQuantity(), buyCollection.getTransactedGp(), now())) {
+                buyCollection.getFilledQuantity(), buyCollection.getTransactedGp(), nextTimestamp(lifecycle))) {
             lifecycle.requireRecovery();
             return ExecutionResult.failed(Status.RECOVERY_REQUIRED, "Final buy fill did not reconcile.");
         }
@@ -117,7 +117,7 @@ final class FlipExecutionCoordinator {
             return new ExecutionResult(Status.NO_FILL, 0, 0, 0, 0, 0,
                     "No items were bought; the owned offer was cleared and its slot released.");
         }
-        if (!lifecycle.confirmBuyCollected(buyCollection.getItemQuantityDelta(), now())) {
+        if (!lifecycle.confirmBuyCollected(buyCollection.getItemQuantityDelta(), nextTimestamp(lifecycle))) {
             lifecycle.requireRecovery();
             return ExecutionResult.failed(Status.RECOVERY_REQUIRED, "Collected buy quantity did not match actual fills.");
         }
@@ -197,13 +197,13 @@ final class FlipExecutionCoordinator {
         GrandExchangeOfferSubmitter.PlacementResult placement = submitter.placeSell(
                 itemName, itemId, (int) quantity, (int) price);
         if (!placement.isConfirmed()) return BatchResult.failed(placement.getMessage());
-        if (!lifecycle.startSell(placement.getSlot(), now())) {
+        if (!lifecycle.startSell(placement.getSlot(), nextTimestamp(lifecycle))) {
             return BatchResult.failed("Could not register the sell offer in the lifecycle.");
         }
         if (!waitSeconds(waitSeconds)) {
             return BatchResult.failed("Interrupted while waiting on the sell offer.");
         }
-        if (!lifecycle.requestSellCancel(now())) {
+        if (!lifecycle.requestSellCancel(nextTimestamp(lifecycle))) {
             return BatchResult.failed("Could not transition sell offer to cancellation.");
         }
 
@@ -214,11 +214,11 @@ final class FlipExecutionCoordinator {
 
         if (!lifecycle.confirmSellCancelled(placement.getSlot(), 0, true,
                 collection.getFilledQuantity(), collection.getTransactedGp(),
-                collection.getItemQuantityDelta(), now())) {
+                collection.getItemQuantityDelta(), nextTimestamp(lifecycle))) {
             return BatchResult.failed("Final sell fill or returned inventory did not reconcile.");
         }
         if (!lifecycle.confirmSellCollected(collection.getItemQuantityDelta(),
-                collection.getGpDelta(), now())) {
+                collection.getGpDelta(), nextTimestamp(lifecycle))) {
             return BatchResult.failed("Collected net GP or residual inventory did not reconcile.");
         }
         return new BatchResult(true, "Sell batch collected.");
@@ -261,8 +261,8 @@ final class FlipExecutionCoordinator {
         }
     }
 
-    private long now() {
-        return System.currentTimeMillis();
+    private long nextTimestamp(OfferLifecycle lifecycle) {
+        return Math.max(System.currentTimeMillis(), lifecycle.lastObservationMillis() + 1);
     }
 
     private ExecutionResult inventoryHeld(OfferLifecycle lifecycle, long spent, String message) {
