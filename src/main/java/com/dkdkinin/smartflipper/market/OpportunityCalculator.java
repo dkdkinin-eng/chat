@@ -5,8 +5,10 @@ import java.util.Optional;
 
 /**
  * Conservative first-pass spread calculator.
- * Uses the API's low quote as an estimated buy-in and high quote as an
- * estimated sell-out; neither quote guarantees a fill.
+ * Uses the API's latest low-side (instant-sell) transaction as a possible
+ * passive buy level and latest high-side (instant-buy) transaction as a
+ * possible passive sell level. These are historical prints, not live
+ * order-book quotes, and neither guarantees that an offer will fill.
  */
 public final class OpportunityCalculator {
     private OpportunityCalculator() {}
