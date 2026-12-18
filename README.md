@@ -57,3 +57,7 @@ When enabled, Smart Flipper appends the top 20 candidates from each successful s
 6. Only after paper-trading validation, consider controlled live trading with manual approval and strict spend/loss limits.
 
 No profit level is guaranteed. Actual fills depend on competition, available offers, item limits, and market movement.
+
+## Grand Exchange slot audit
+
+The plugin now reads the live eight-slot Grand Exchange state through Microbot's client thread and displays occupied/free counts in the overlay. This is strictly read-only: it does not place, cancel, or collect offers. If the client is logged out, the slot view is unavailable; an incomplete or contradictory client snapshot is rejected rather than treated as empty. This audit is the prerequisite for safe ownership reconciliation before any future offer actions.
