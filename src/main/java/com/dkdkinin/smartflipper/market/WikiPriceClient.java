@@ -1,5 +1,7 @@
 package com.dkdkinin.smartflipper.market;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.IOException;
@@ -49,18 +51,22 @@ public final class WikiPriceClient {
         return Map.copyOf(volumes);
     }
 
-    public JsonObject fetchMapping() throws IOException, InterruptedException {
-        return get("/mapping");
+    public JsonArray fetchMapping() throws IOException, InterruptedException {
+        return getElement("/mapping").getAsJsonArray();
     }
 
     private JsonObject get(String path) throws IOException, InterruptedException {
+        return getElement(path).getAsJsonObject();
+    }
+
+    private JsonElement getElement(String path) throws IOException, InterruptedException {
         HttpRequest request = HttpRequest.newBuilder(URI.create(BASE + path))
                 .timeout(Duration.ofSeconds(20))
                 .header("User-Agent", userAgent).header("Accept", "application/json").GET().build();
         HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() != 200)
             throw new IOException("OSRS Wiki API returned HTTP " + response.statusCode());
-        return JsonParser.parseString(response.body()).getAsJsonObject();
+        return JsonParser.parseString(response.body());
     }
 
     private static long number(JsonObject object, String key) {
