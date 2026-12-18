@@ -51,15 +51,18 @@ final class GrandExchangeOwnedOfferController {
                 || Rs2GrandExchange.isOfferScreenOpen()) {
             return Result.failed("Log in and open the GE overview before managing an offer.");
         }
-        if (!ledger.isOwnedAndMatches(slot, itemId, side)) {
+        Optional<com.dkdkinin.smartflipper.market.OwnedOfferLedger.OwnedOffer> ownedOptional =
+                ledger.get(slot);
+        if (!ownedOptional.isPresent() || !ownedOptional.get().matches(itemId, side)) {
             return Result.failed("Refusing to touch a slot not owned by this plugin.");
         }
+        com.dkdkinin.smartflipper.market.OwnedOfferLedger.OwnedOffer owned = ownedOptional.get();
 
         Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> beforeOptional = gateway.snapshot();
         if (!beforeOptional.isPresent()) return Result.failed("Could not read the GE slot.");
         GrandExchangeReadOnlyGateway.SlotSnapshot before = beforeOptional.get().get(slot);
-        if (!matches(before, itemId, side)) {
-            return Result.failed("The live GE slot no longer matches the ownership ledger.");
+        if (!matchesOwned(before, owned)) {
+            return Result.failed("The live GE slot details no longer match the ownership ledger.");
         }
 
         Optional<Integer> inventoryBefore = inventoryCount(itemId);
@@ -69,7 +72,7 @@ final class GrandExchangeOwnedOfferController {
             if (!abortSpecificSlot(slot)) {
                 return Result.failed("Could not safely invoke Abort offer on the owned slot.");
             }
-            if (!waitForTerminalState(slot, itemId, side)) {
+            if (!waitForTerminalState(slot, owned)) {
                 return Result.failed("Cancellation was not confirmed. The offer remains tracked; do not retry blindly.");
             }
         } else if (!isTerminal(before.getState())) {
@@ -79,7 +82,7 @@ final class GrandExchangeOwnedOfferController {
         Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> terminalOptional = gateway.snapshot();
         if (!terminalOptional.isPresent()) return Result.failed("Could not confirm terminal offer state.");
         GrandExchangeReadOnlyGateway.SlotSnapshot terminal = terminalOptional.get().get(slot);
-        if (!matches(terminal, itemId, side) || !isTerminal(terminal.getState())) {
+        if (!matchesOwned(terminal, owned) || !isTerminal(terminal.getState())) {
             return Result.failed("Terminal slot identity changed; manual recovery required.");
         }
 
@@ -148,14 +151,14 @@ final class GrandExchangeOwnedOfferController {
         }
     }
 
-    private boolean waitForTerminalState(int slot, int itemId,
-                                         com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side side) {
+    private boolean waitForTerminalState(int slot,
+            com.dkdkinin.smartflipper.market.OwnedOfferLedger.OwnedOffer owned) {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CANCEL_TIMEOUT_MILLIS);
         while (System.nanoTime() < deadline) {
             Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = gateway.snapshot();
             if (snapshot.isPresent()) {
                 GrandExchangeReadOnlyGateway.SlotSnapshot current = snapshot.get().get(slot);
-                if (!matches(current, itemId, side)) return false;
+                if (!matchesOwned(current, owned)) return false;
                 if (isTerminal(current.getState())) return true;
             }
             try {
@@ -187,10 +190,15 @@ final class GrandExchangeOwnedOfferController {
         return Microbot.getClientThread().runOnClientThreadOptional(() -> Rs2Inventory.count(itemId));
     }
 
-    private boolean matches(GrandExchangeReadOnlyGateway.SlotSnapshot snapshot, int itemId,
-                            com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side side) {
-        return snapshot != null && snapshot.isOccupied() && snapshot.getItemId() == itemId
-                && snapshot.isSelling() == (side == com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side.SELL);
+    private boolean matchesOwned(GrandExchangeReadOnlyGateway.SlotSnapshot snapshot,
+            com.dkdkinin.smartflipper.market.OwnedOfferLedger.OwnedOffer owned) {
+        return snapshot != null && snapshot.isOccupied()
+                && snapshot.getSlot() == owned.slot()
+                && snapshot.getItemId() == owned.itemId()
+                && snapshot.isSelling() == (owned.side()
+                        == com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side.SELL)
+                && snapshot.getTotalQuantity() == owned.requestedQuantity()
+                && snapshot.getLimitPrice() == owned.limitPrice();
     }
 
     private boolean isActive(String state) {
