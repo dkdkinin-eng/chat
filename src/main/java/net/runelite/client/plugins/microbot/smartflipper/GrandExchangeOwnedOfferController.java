@@ -72,7 +72,10 @@ final class GrandExchangeOwnedOfferController {
         }
 
         Optional<Long> inventoryBefore = inventoryQuantityIncludingNotes(itemId);
-        if (!inventoryBefore.isPresent()) return Result.failed("Could not read inventory before collection.");
+        Optional<Integer> gpBefore = inventoryGp();
+        if (!inventoryBefore.isPresent() || !gpBefore.isPresent()) {
+            return Result.failed("Could not read inventory and GP before collection.");
+        }
 
         if (isActive(before.getState())) {
             if (!abortSpecificSlot(slot)) {
@@ -92,9 +95,11 @@ final class GrandExchangeOwnedOfferController {
             return Result.failed("Terminal slot identity changed; manual recovery required.");
         }
 
+        long filledQuantity = terminal.getFilledQuantity();
+        long transactedGp = terminal.getTransactedGp();
         long expectedItemDelta = side == com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side.BUY
-                ? terminal.getFilledQuantity()
-                : terminal.getTotalQuantity() - terminal.getFilledQuantity();
+                ? filledQuantity
+                : terminal.getTotalQuantity() - filledQuantity;
 
         // This is deliberately slot-specific; no collect-all helper is used.
         Rs2GrandExchange.collectOffer(GrandExchangeSlots.values()[slot], false);
@@ -112,6 +117,7 @@ final class GrandExchangeOwnedOfferController {
         }
 
         Optional<Long> inventoryAfter = inventoryQuantityIncludingNotes(itemId);
+        Optional<Integer> gpAfter = inventoryGp();
         boolean released = ledger.releaseAfterConfirmedEmpty(slot, true);
         if (!released) {
             return Result.failed("Slot is empty, but the ownership ledger could not be reconciled.");
@@ -120,7 +126,16 @@ final class GrandExchangeOwnedOfferController {
                 || inventoryAfter.get() - inventoryBefore.get() != expectedItemDelta) {
             return Result.failed("Slot cleared, but collected item quantity did not match the offer fills; manual recovery required.");
         }
-        return new Result(true, slot, "Owned offer cancelled/collected and empty slot confirmed.");
+        if (!gpAfter.isPresent()) {
+            return Result.failed("Slot cleared, but collected GP could not be verified; manual recovery required.");
+        }
+        long gpDelta = (long) gpAfter.get() - gpBefore.get();
+        if (side == com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side.SELL
+                && filledQuantity > 0 && gpDelta <= 0) {
+            return Result.failed("Sell fills were reported but no GP increase was verified; manual recovery required.");
+        }
+        return new Result(true, slot, filledQuantity, transactedGp, expectedItemDelta,
+                gpDelta, "Owned offer collected and empty slot confirmed.");
     }
 
     private boolean abortSpecificSlot(int slot) {
@@ -192,6 +207,10 @@ final class GrandExchangeOwnedOfferController {
         return false;
     }
 
+    private Optional<Integer> inventoryGp() {
+        return Microbot.getClientThread().runOnClientThreadOptional(() -> Rs2Inventory.count(995));
+    }
+
     private Optional<Long> inventoryQuantityIncludingNotes(int itemId) {
         return Microbot.getClientThread().runOnClientThreadOptional(() -> {
             int unnotedCount = Rs2Inventory.count(itemId);
@@ -231,17 +250,32 @@ final class GrandExchangeOwnedOfferController {
     static final class Result {
         private final boolean success;
         private final int slot;
+        private final long filledQuantity;
+        private final long transactedGp;
+        private final long itemQuantityDelta;
+        private final long gpDelta;
         private final String message;
 
-        private Result(boolean success, int slot, String message) {
+        private Result(boolean success, int slot, long filledQuantity, long transactedGp,
+                       long itemQuantityDelta, long gpDelta, String message) {
             this.success = success;
             this.slot = slot;
+            this.filledQuantity = filledQuantity;
+            this.transactedGp = transactedGp;
+            this.itemQuantityDelta = itemQuantityDelta;
+            this.gpDelta = gpDelta;
             this.message = message;
         }
 
-        static Result failed(String message) { return new Result(false, -1, message); }
+        static Result failed(String message) {
+            return new Result(false, -1, 0, 0, 0, 0, message);
+        }
         boolean isSuccess() { return success; }
         int getSlot() { return slot; }
+        long getFilledQuantity() { return filledQuantity; }
+        long getTransactedGp() { return transactedGp; }
+        long getItemQuantityDelta() { return itemQuantityDelta; }
+        long getGpDelta() { return gpDelta; }
         String getMessage() { return message; }
     }
 }
