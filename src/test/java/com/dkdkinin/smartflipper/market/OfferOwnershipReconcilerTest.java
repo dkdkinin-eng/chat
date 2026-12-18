@@ -11,7 +11,7 @@ class OfferOwnershipReconcilerTest {
     private List<OfferOwnershipReconciler.SlotObservation> emptySlots() {
         List<OfferOwnershipReconciler.SlotObservation> slots = new ArrayList<>();
         for (int i = 0; i < 8; i++) {
-            slots.add(new OfferOwnershipReconciler.SlotObservation(i, false, 0, null));
+            slots.add(new OfferOwnershipReconciler.SlotObservation(i, false, 0, null, 0, 0));
         }
         return slots;
     }
@@ -21,7 +21,7 @@ class OfferOwnershipReconcilerTest {
         OwnedOfferLedger ledger = new OwnedOfferLedger();
         List<OfferOwnershipReconciler.SlotObservation> slots = emptySlots();
         slots.set(3, new OfferOwnershipReconciler.SlotObservation(
-                3, true, 4151, OwnedOfferLedger.Side.BUY));
+                3, true, 4151, OwnedOfferLedger.Side.BUY, 10, 100));
 
         OfferOwnershipReconciler.Result result =
                 new OfferOwnershipReconciler().reconcile(ledger, slots);
@@ -32,20 +32,30 @@ class OfferOwnershipReconcilerTest {
     }
 
     @Test
-    void matchingOwnedOfferIsRecognizedButMismatchNeverTransfersOwnership() {
+    void matchingOwnedOfferRequiresExactItemSideQuantityAndPrice() {
         OwnedOfferLedger ledger = new OwnedOfferLedger();
         assertTrue(ledger.register(new OwnedOfferLedger.OwnedOffer(
                 2, 4151, OwnedOfferLedger.Side.BUY, 10, 100, 1_000)));
         List<OfferOwnershipReconciler.SlotObservation> slots = emptySlots();
         slots.set(2, new OfferOwnershipReconciler.SlotObservation(
-                2, true, 4151, OwnedOfferLedger.Side.BUY));
+                2, true, 4151, OwnedOfferLedger.Side.BUY, 10, 100));
 
         OfferOwnershipReconciler reconciler = new OfferOwnershipReconciler();
         assertEquals(OfferOwnershipReconciler.Status.OWNED_MATCH,
                 reconciler.reconcile(ledger, slots).slots().get(2).status());
 
         slots.set(2, new OfferOwnershipReconciler.SlotObservation(
-                2, true, 995, OwnedOfferLedger.Side.SELL));
+                2, true, 4151, OwnedOfferLedger.Side.BUY, 10, 101));
+        assertEquals(OfferOwnershipReconciler.Status.OWNED_MISMATCH,
+                reconciler.reconcile(ledger, slots).slots().get(2).status());
+
+        slots.set(2, new OfferOwnershipReconciler.SlotObservation(
+                2, true, 4151, OwnedOfferLedger.Side.BUY, 9, 100));
+        assertEquals(OfferOwnershipReconciler.Status.OWNED_MISMATCH,
+                reconciler.reconcile(ledger, slots).slots().get(2).status());
+
+        slots.set(2, new OfferOwnershipReconciler.SlotObservation(
+                2, true, 995, OwnedOfferLedger.Side.SELL, 10, 100));
         assertEquals(OfferOwnershipReconciler.Status.OWNED_MISMATCH,
                 reconciler.reconcile(ledger, slots).slots().get(2).status());
         assertEquals(1, ledger.size());
@@ -78,7 +88,7 @@ class OfferOwnershipReconcilerTest {
         assertEquals(1, ledger.size());
 
         List<OfferOwnershipReconciler.SlotObservation> duplicate = emptySlots();
-        duplicate.set(7, new OfferOwnershipReconciler.SlotObservation(0, false, 0, null));
+        duplicate.set(7, new OfferOwnershipReconciler.SlotObservation(0, false, 0, null, 0, 0));
         assertFalse(reconciler.reconcile(ledger, duplicate).validSnapshot());
         assertEquals(1, ledger.size());
     }
