@@ -71,3 +71,5 @@ Guarded Microbot adapters now cover explicit buy/sell submission and owned-slot 
 Collection verification accounts for both noted and unnoted inventory variants, because Microbot may choose the GE's "Collect-notes" option for multi-item collections.
 
 Sell accounting commits realized GP only after collection is confirmed: the controller measures the inventory coin delta, and the lifecycle records that net amount rather than assuming the offer's raw transaction counter equals take-home proceeds.
+
+A pure flip-plan builder now combines the conservative capital tiers with item buy limits, integer-safe GE prices/quantities, estimated tax, and a minimum net-profit floor. It produces a bounded plan only; it does not place offers.
