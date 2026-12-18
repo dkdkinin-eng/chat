@@ -46,4 +46,13 @@ class OpportunityCalculatorTest {
                 price, 8, 500, 60, 10, 1.0).isEmpty());
     }
 
+    @Test void appliesTaxExemptionToOpportunityProfit() {
+        long now = 1_800_000_000L;
+        PriceSnapshot price = new PriceSnapshot(882, 100, 150, now, now, now);
+        Opportunity result = OpportunityCalculator.calculate(
+                "Bronze arrow", price, 100, 100, 60, 1, 0.1).orElseThrow();
+        assertEquals(0L, result.estimatedTax());
+        assertEquals(50L, result.estimatedNetProfitPerItem());
+    }
+
 }
