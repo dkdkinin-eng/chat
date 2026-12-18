@@ -18,6 +18,18 @@ public final class OpportunityCalculator {
             long maxQuoteAgeSeconds,
             long minimumVolume5m,
             double minimumReturnPercent) {
+        return calculate(Integer.toString(price == null ? 0 : price.itemId()), price, buyLimit,
+                volume5m, maxQuoteAgeSeconds, minimumVolume5m, minimumReturnPercent);
+    }
+
+    public static Optional<Opportunity> calculate(
+            String itemName,
+            PriceSnapshot price,
+            long buyLimit,
+            long volume5m,
+            long maxQuoteAgeSeconds,
+            long minimumVolume5m,
+            double minimumReturnPercent) {
 
         if (price == null || !price.hasUsablePrices() || buyLimit <= 0) {
             return Optional.empty();
@@ -47,7 +59,8 @@ public final class OpportunityCalculator {
         }
 
         return Optional.of(new Opportunity(
-                price.itemId(), buy, sell, tax, net, roi,
+                price.itemId(), itemName == null || itemName.isBlank() ? Integer.toString(price.itemId()) : itemName,
+                buy, sell, tax, net, roi,
                 buyLimit, volume5m, age));
     }
 
