@@ -7,9 +7,9 @@ import net.runelite.client.config.ConfigItem;
 @ConfigGroup("smartflipper")
 public interface SmartFlipperConfig extends Config {
     enum CapitalMode {
-        LOW_GP("Low GP (<10k)"),
-        MEDIUM_GP("Medium GP (10k–99,999)"),
-        HIGH_GP("High GP (100k+)");
+        LOW_GP("Low GP — starter accounts (<10k)"),
+        MEDIUM_GP("Medium GP — under 100k"),
+        HIGH_GP("High GP — 100k+");
 
         private final String label;
         CapitalMode(String label) { this.label = label; }
@@ -19,7 +19,7 @@ public interface SmartFlipperConfig extends Config {
     @ConfigItem(
             keyName = "capitalMode",
             name = "Capital mode",
-            description = "Choose Low GP, Medium GP, or High GP. High mode is for 100,000 GP and above.",
+            description = "Choose a simple bankroll profile: starter (<10k), medium (10k–99,999), or high (100k+).",
             position = 0)
     default CapitalMode capitalMode() { return CapitalMode.LOW_GP; }
 
