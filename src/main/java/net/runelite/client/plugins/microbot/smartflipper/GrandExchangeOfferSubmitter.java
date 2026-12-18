@@ -55,7 +55,8 @@ final class GrandExchangeOfferSubmitter {
                 || (side == OwnedOfferLedger.Side.BUY && requestedSlot < 0)) {
             return PlacementResult.failed("Invalid offer request.");
         }
-        if (Microbot.getClient() == null || Microbot.getClient().isClientThread()) {
+        if (Microbot.getClient() == null || Microbot.getClientThread() == null
+                || Microbot.getClient().isClientThread()) {
             return PlacementResult.failed("Offer submission must run off the client thread.");
         }
         if (!Microbot.isLoggedIn() || !Rs2GrandExchange.isOpen()
