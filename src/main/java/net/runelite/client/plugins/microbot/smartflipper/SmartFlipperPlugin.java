@@ -47,6 +47,8 @@ public class SmartFlipperPlugin extends Plugin {
     private WikiPriceClient priceClient;
     private ScanHistoryWriter historyWriter;
     private GrandExchangeReadOnlyGateway geGateway;
+    private com.dkdkinin.smartflipper.market.OwnedOfferLedger ownedOfferLedger;
+    private com.dkdkinin.smartflipper.market.OfferOwnershipReconciler ownershipReconciler;
     private volatile String geSlotStatus = "Not checked";
     private ScheduledFuture<?> scanTask;
     private volatile List<Opportunity> opportunities = List.of();
@@ -66,6 +68,8 @@ public class SmartFlipperPlugin extends Plugin {
                 ".microbot", "smartflipper");
         historyWriter = new ScanHistoryWriter(historyDirectory, 20);
         geGateway = new GrandExchangeReadOnlyGateway();
+        ownedOfferLedger = new com.dkdkinin.smartflipper.market.OwnedOfferLedger();
+        ownershipReconciler = new com.dkdkinin.smartflipper.market.OfferOwnershipReconciler();
         scannerExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread thread = new Thread(r, "SmartFlipper-MarketScanner");
             thread.setDaemon(true);
@@ -135,10 +139,39 @@ public class SmartFlipperPlugin extends Plugin {
             geSlotStatus = "Unavailable / logged out";
             return;
         }
-        long occupied = snapshot.get().stream()
-                .filter(GrandExchangeReadOnlyGateway.SlotSnapshot::isOccupied)
+        List<com.dkdkinin.smartflipper.market.OfferOwnershipReconciler.SlotObservation> observations =
+                new java.util.ArrayList<>(8);
+        for (GrandExchangeReadOnlyGateway.SlotSnapshot slot : snapshot.get()) {
+            com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side side = null;
+            if (slot.isOccupied()) {
+                side = slot.isSelling()
+                        ? com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side.SELL
+                        : com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side.BUY;
+            }
+            observations.add(new com.dkdkinin.smartflipper.market.OfferOwnershipReconciler.SlotObservation(
+                    slot.getSlot(), slot.isOccupied(), slot.getItemId(), side));
+        }
+        com.dkdkinin.smartflipper.market.OfferOwnershipReconciler.Result reconciled =
+                ownershipReconciler.reconcile(ownedOfferLedger, observations);
+        if (!reconciled.validSnapshot()) {
+            geSlotStatus = "Snapshot rejected";
+            return;
+        }
+        long occupied = reconciled.slots().stream()
+                .filter(slot -> slot.status() != com.dkdkinin.smartflipper.market.OfferOwnershipReconciler.Status.AVAILABLE
+                        && slot.status() != com.dkdkinin.smartflipper.market.OfferOwnershipReconciler.Status.RELEASED_EMPTY)
                 .count();
-        geSlotStatus = occupied + " occupied / " + (8 - occupied) + " free";
+        long owned = reconciled.slots().stream()
+                .filter(slot -> slot.status() == com.dkdkinin.smartflipper.market.OfferOwnershipReconciler.Status.OWNED_MATCH)
+                .count();
+        long foreign = reconciled.slots().stream()
+                .filter(slot -> slot.status() == com.dkdkinin.smartflipper.market.OfferOwnershipReconciler.Status.FOREIGN_OCCUPIED)
+                .count();
+        long mismatched = reconciled.slots().stream()
+                .filter(slot -> slot.status() == com.dkdkinin.smartflipper.market.OfferOwnershipReconciler.Status.OWNED_MISMATCH)
+                .count();
+        geSlotStatus = occupied + " occupied / " + (8 - occupied)
+                + " free; owned " + owned + ", foreign " + foreign + ", mismatch " + mismatched;
     }
 
     String getGeSlotStatus() {
@@ -167,6 +200,9 @@ public class SmartFlipperPlugin extends Plugin {
         priceClient = null;
         historyWriter = null;
         geGateway = null;
+        if (ownedOfferLedger != null) ownedOfferLedger.clear();
+        ownedOfferLedger = null;
+        ownershipReconciler = null;
         geSlotStatus = "Stopped";
         opportunities = List.of();
         scanStatus = "Stopped";
