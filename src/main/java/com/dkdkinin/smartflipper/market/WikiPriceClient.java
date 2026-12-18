@@ -20,6 +20,8 @@ public final class WikiPriceClient {
             .connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NORMAL).build();
     private final String userAgent;
+    private JsonArray mappingCache;
+    private long mappingCacheFetchedAtMillis;
 
     public WikiPriceClient(String userAgent) {
         if (userAgent == null || userAgent.isBlank())
@@ -51,8 +53,14 @@ public final class WikiPriceClient {
         return Map.copyOf(volumes);
     }
 
-    public JsonArray fetchMapping() throws IOException, InterruptedException {
-        return getElement("/mapping").getAsJsonArray();
+    public synchronized JsonArray fetchMapping() throws IOException, InterruptedException {
+        long now = System.currentTimeMillis();
+        if (mappingCache != null && now - mappingCacheFetchedAtMillis < Duration.ofHours(1).toMillis()) {
+            return mappingCache;
+        }
+        mappingCache = getElement("/mapping").getAsJsonArray();
+        mappingCacheFetchedAtMillis = now;
+        return mappingCache;
     }
 
     private JsonObject get(String path) throws IOException, InterruptedException {
