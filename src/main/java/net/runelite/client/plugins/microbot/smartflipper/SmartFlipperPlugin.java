@@ -47,6 +47,8 @@ public class SmartFlipperPlugin extends Plugin {
     private WikiPriceClient priceClient;
     private ScanHistoryWriter historyWriter;
     private GrandExchangeReadOnlyGateway geGateway;
+    private GrandExchangeOfferSubmitter offerSubmitter;
+    private GrandExchangeOwnedOfferController offerController;
     private com.dkdkinin.smartflipper.market.OwnedOfferLedger ownedOfferLedger;
     private com.dkdkinin.smartflipper.market.OfferOwnershipReconciler ownershipReconciler;
     private volatile String geSlotStatus = "Not checked";
@@ -70,6 +72,8 @@ public class SmartFlipperPlugin extends Plugin {
         geGateway = new GrandExchangeReadOnlyGateway();
         ownedOfferLedger = new com.dkdkinin.smartflipper.market.OwnedOfferLedger();
         ownershipReconciler = new com.dkdkinin.smartflipper.market.OfferOwnershipReconciler();
+        offerSubmitter = new GrandExchangeOfferSubmitter(geGateway, ownedOfferLedger);
+        offerController = new GrandExchangeOwnedOfferController(geGateway, ownedOfferLedger);
         scannerExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread thread = new Thread(r, "SmartFlipper-MarketScanner");
             thread.setDaemon(true);
@@ -200,6 +204,8 @@ public class SmartFlipperPlugin extends Plugin {
         priceClient = null;
         historyWriter = null;
         geGateway = null;
+        offerSubmitter = null;
+        offerController = null;
         if (ownedOfferLedger != null) ownedOfferLedger.clear();
         ownedOfferLedger = null;
         ownershipReconciler = null;
