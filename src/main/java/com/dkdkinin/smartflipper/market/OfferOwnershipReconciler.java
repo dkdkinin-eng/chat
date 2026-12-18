@@ -22,25 +22,32 @@ public final class OfferOwnershipReconciler {
         private final boolean occupied;
         private final int itemId;
         private final OwnedOfferLedger.Side side;
+        private final int totalQuantity;
+        private final long limitPrice;
 
-        public SlotObservation(int slot, boolean occupied, int itemId, OwnedOfferLedger.Side side) {
+        public SlotObservation(int slot, boolean occupied, int itemId, OwnedOfferLedger.Side side,
+                               int totalQuantity, long limitPrice) {
             if (slot < 0 || slot > 7) throw new IllegalArgumentException("slot must be 0..7");
-            if (occupied && (itemId <= 0 || side == null)) {
-                throw new IllegalArgumentException("occupied slots require item and side");
+            if (occupied && (itemId <= 0 || side == null || totalQuantity <= 0 || limitPrice <= 0)) {
+                throw new IllegalArgumentException("occupied slots require complete offer details");
             }
-            if (!occupied && (itemId != 0 || side != null)) {
+            if (!occupied && (itemId != 0 || side != null || totalQuantity != 0 || limitPrice != 0)) {
                 throw new IllegalArgumentException("empty slots cannot contain offer details");
             }
             this.slot = slot;
             this.occupied = occupied;
             this.itemId = itemId;
             this.side = side;
+            this.totalQuantity = totalQuantity;
+            this.limitPrice = limitPrice;
         }
 
         public int slot() { return slot; }
         public boolean occupied() { return occupied; }
         public int itemId() { return itemId; }
         public OwnedOfferLedger.Side side() { return side; }
+        public int totalQuantity() { return totalQuantity; }
+        public long limitPrice() { return limitPrice; }
     }
 
     public static final class SlotResult {
@@ -90,7 +97,9 @@ public final class OfferOwnershipReconciler {
                 }
             } else if (!owned.isPresent()) {
                 results.add(new SlotResult(slot, Status.FOREIGN_OCCUPIED));
-            } else if (owned.get().matches(observed.itemId(), observed.side())) {
+            } else if (owned.get().matches(observed.itemId(), observed.side())
+                    && owned.get().requestedQuantity() == observed.totalQuantity()
+                    && owned.get().limitPrice() == observed.limitPrice()) {
                 results.add(new SlotResult(slot, Status.OWNED_MATCH));
             } else {
                 // Keep the ledger entry so a mismatch cannot silently transfer ownership.
