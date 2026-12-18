@@ -24,4 +24,12 @@ class GrandExchangeTaxTest {
         assertTrue(GrandExchangeTax.isExempt("Games necklace(8)"));
         assertEquals(0L, GrandExchangeTax.calculate("Bronze arrow", 1_000_000));
     }
+    @Test
+    void matchesTaxExemptVariantsPrecisely() {
+        assertTrue(GrandExchangeTax.isExempt("Energy potion(4)"));
+        assertTrue(GrandExchangeTax.isExempt("Ardougne teleport (tablet)"));
+        assertTrue(GrandExchangeTax.isExempt("Watering can(0)"));
+        assertEquals(20_000L, GrandExchangeTax.calculate("Watering can(8)", 1_000_000L));
+    }
+
 }
