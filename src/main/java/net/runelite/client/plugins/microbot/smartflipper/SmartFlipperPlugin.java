@@ -100,6 +100,7 @@ public class SmartFlipperPlugin extends Plugin {
             return;
         }
         try {
+            updateGeSlotStatus();
             MarketScanner scanner = new MarketScanner(
                     priceClient,
                     config.maxQuoteAgeSeconds(),
