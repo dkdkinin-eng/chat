@@ -15,7 +15,7 @@ import java.util.Map;
 
 /** Client for the OSRS Wiki Real-Time Prices API. */
 public final class WikiPriceClient {
-    private static final String BASE = "https://prices.runescape.wiki/api/v1/osrs";
+    private static final String BASE = "https://prices.runescape.wiki/api/v2/osrs";
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NORMAL).build();
