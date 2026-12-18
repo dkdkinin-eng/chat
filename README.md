@@ -10,6 +10,7 @@ An OSRS Grand Exchange scanner being developed as a Microbot plugin.
 - Cross-checks latest transaction prices against five-minute averages, rounding the buy reference up and sell reference down to avoid optimistic spreads.
 - Uses the lower of instant-buy and instant-sell trade volume as a conservative liquidity filter, so one-sided spikes do not inflate liquidity.
 - Estimates net margin after GE tax and ranks candidates.
+- Includes a tested, conservative bankroll-tier policy for the future execution planner: below 1,000 GP it allows one candidate and a 25-second offer window; larger bankroll tiers gradually permit more concurrent offers and shorter waits. This policy is not yet connected to live trading.
 - Displays conservative buy/sell references, net GP, ROI, two-sided five-minute volume, buy limit, and quote age in the Microbot overlay.
 
 **This build is scan-only. It does not place offers, click game interfaces, or automate trades.** Market prices are indicative, not guaranteed fills or profits. The Wiki's `low` is the latest instant-sell transaction and `high` is the latest instant-buy transaction; these are historical prints, not live order-book bid/ask quotes. The API's five-minute endpoint provides timestamped average prices and aggregate trade volume, not a live queue or depth feed. The displayed low-to-high spread is only a passive-flip hypothesis. Real fills depend on queue position, competing offers, and later market flow.
