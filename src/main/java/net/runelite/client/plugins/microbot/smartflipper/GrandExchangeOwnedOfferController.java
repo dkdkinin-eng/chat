@@ -135,7 +135,7 @@ final class GrandExchangeOwnedOfferController {
             return Result.failed("Sell fills were reported but no GP increase was verified; manual recovery required.");
         }
         return new Result(true, slot, filledQuantity, transactedGp, expectedItemDelta,
-                gpDelta, "Owned offer collected and empty slot confirmed.");
+                gpDelta, gpAfter.get(), "Owned offer collected and empty slot confirmed.");
     }
 
     private boolean abortSpecificSlot(int slot) {
@@ -254,21 +254,23 @@ final class GrandExchangeOwnedOfferController {
         private final long transactedGp;
         private final long itemQuantityDelta;
         private final long gpDelta;
+        private final long gpBalanceAfter;
         private final String message;
 
         private Result(boolean success, int slot, long filledQuantity, long transactedGp,
-                       long itemQuantityDelta, long gpDelta, String message) {
+                       long itemQuantityDelta, long gpDelta, long gpBalanceAfter, String message) {
             this.success = success;
             this.slot = slot;
             this.filledQuantity = filledQuantity;
             this.transactedGp = transactedGp;
             this.itemQuantityDelta = itemQuantityDelta;
             this.gpDelta = gpDelta;
+            this.gpBalanceAfter = gpBalanceAfter;
             this.message = message;
         }
 
         static Result failed(String message) {
-            return new Result(false, -1, 0, 0, 0, 0, message);
+            return new Result(false, -1, 0, 0, 0, 0, 0, message);
         }
         boolean isSuccess() { return success; }
         int getSlot() { return slot; }
@@ -276,6 +278,7 @@ final class GrandExchangeOwnedOfferController {
         long getTransactedGp() { return transactedGp; }
         long getItemQuantityDelta() { return itemQuantityDelta; }
         long getGpDelta() { return gpDelta; }
+        long getGpBalanceAfter() { return gpBalanceAfter; }
         String getMessage() { return message; }
     }
 }
