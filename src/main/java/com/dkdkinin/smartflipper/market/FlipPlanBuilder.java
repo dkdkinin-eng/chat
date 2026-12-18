@@ -13,6 +13,8 @@ public final class FlipPlanBuilder {
                 || opportunity.itemName().trim().isEmpty()
                 || opportunity.estimatedBuyPrice() <= 0
                 || opportunity.estimatedSellPrice() <= 0
+                || opportunity.estimatedTax() < 0
+                || opportunity.estimatedTax() > opportunity.estimatedSellPrice()
                 || opportunity.estimatedBuyLimit() <= 0) {
             return Optional.empty();
         }
