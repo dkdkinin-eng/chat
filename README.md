@@ -4,14 +4,15 @@ An OSRS Grand Exchange scanner being developed as a Microbot plugin.
 
 ## Current functionality
 
-- Reads public OSRS Wiki latest prices, five-minute trade volume, and item mapping (including F2P and members' items).
+- Reads public OSRS Wiki latest transaction prices, five-minute average prices and trade volume, and item mapping (including F2P and members' items).
 - Scans mapped F2P and members' items with a valid GE buy limit.
 - Rejects missing or stale instant-buy / instant-sell quotes and stale five-minute volume buckets.
-- Uses the lower of instant-buy and instant-sell trade counts as a conservative liquidity filter, so one-sided spikes do not inflate liquidity.
+- Cross-checks latest transaction prices against five-minute averages, rounding the buy reference up and sell reference down to avoid optimistic spreads.
+- Uses the lower of instant-buy and instant-sell trade volume as a conservative liquidity filter, so one-sided spikes do not inflate liquidity.
 - Estimates net margin after GE tax and ranks candidates.
 - Displays the top candidates in a Microbot overlay.
 
-**This build is scan-only. It does not place offers, click game interfaces, or automate trades.** Market prices are indicative, not guaranteed fills or profits. The Wiki's `low` is the latest instant-sell transaction and `high` is the latest instant-buy transaction; these are historical prints, not live order-book bid/ask quotes. The API's five-minute volume endpoint is a timestamped aggregate bucket, not a live queue or depth feed. The displayed low-to-high spread is only a passive-flip hypothesis. Real fills depend on queue position, competing offers, and later market flow.
+**This build is scan-only. It does not place offers, click game interfaces, or automate trades.** Market prices are indicative, not guaranteed fills or profits. The Wiki's `low` is the latest instant-sell transaction and `high` is the latest instant-buy transaction; these are historical prints, not live order-book bid/ask quotes. The API's five-minute endpoint provides timestamped average prices and aggregate trade volume, not a live queue or depth feed. The displayed low-to-high spread is only a passive-flip hypothesis. Real fills depend on queue position, competing offers, and later market flow.
 
 ## Requirements
 

@@ -25,7 +25,7 @@ public final class MarketScanner {
 
     public List<Opportunity> scan() throws IOException, InterruptedException {
         Map<Integer, PriceSnapshot> prices = client.fetchLatest();
-        Map<Integer, Long> volumes = client.fetchFiveMinuteVolume();
+        Map<Integer, FiveMinuteSnapshot> fiveMinute = client.fetchFiveMinuteSnapshots();
         JsonArray mapping = client.fetchMapping();
         List<Opportunity> results = new ArrayList<>();
         for (JsonElement element : mapping) {
@@ -35,8 +35,12 @@ public final class MarketScanner {
             PriceSnapshot price = prices.get(id);
             if (price == null) continue;
             String name = item.has("name") ? item.get("name").getAsString() : Integer.toString(id);
-            OpportunityCalculator.calculate(name, price, item.get("limit").getAsLong(),
-                    volumes.getOrDefault(id, 0L), maxQuoteAgeSeconds,
+            FiveMinuteSnapshot activity = fiveMinute.get(id);
+            if (activity == null) continue;
+            PriceSnapshot conservativePrice = activity.applyConservativeBounds(price);
+            if (conservativePrice == null) continue;
+            OpportunityCalculator.calculate(name, conservativePrice, item.get("limit").getAsLong(),
+                    activity.balancedVolume(), maxQuoteAgeSeconds,
                     minimumVolume5m, minimumReturnPercent).ifPresent(results::add);
         }
         results.sort(Comparator.comparingLong(

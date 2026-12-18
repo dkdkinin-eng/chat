@@ -5,9 +5,8 @@ import java.util.Optional;
 
 /**
  * Conservative first-pass spread calculator.
- * Uses the API's latest low-side (instant-sell) transaction as a possible
- * passive buy level and latest high-side (instant-buy) transaction as a
- * possible passive sell level. These are historical prints, not live
+ * Uses conservative price references derived from the latest low/high
+ * transaction prints and five-minute average low/high prices. These are historical prints, not live
  * order-book quotes, and neither guarantees that an offer will fill.
  */
 public final class OpportunityCalculator {

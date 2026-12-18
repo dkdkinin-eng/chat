@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.IOException;
+import java.math.RoundingMode;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -42,29 +43,32 @@ public final class WikiPriceClient {
         return Map.copyOf(prices);
     }
 
-    public Map<Integer, Long> fetchFiveMinuteVolume() throws IOException, InterruptedException {
+    public Map<Integer, FiveMinuteSnapshot> fetchFiveMinuteSnapshots() throws IOException, InterruptedException {
         JsonObject response = get("/5m");
         long bucketTimestamp = number(response, "timestamp");
         long now = System.currentTimeMillis() / 1000L;
-        // The API timestamp identifies the start of the five-minute bucket.
-        // Reject missing, future, or unusually delayed buckets rather than
-        // treating stale activity as current liquidity.
+        // The timestamp marks the beginning of the five-minute bucket.
+        // Reject missing, future, or unusually delayed buckets.
         long bucketAge = now - bucketTimestamp;
         if (bucketTimestamp <= 0 || bucketAge < -60 || bucketAge > 600) {
             return Map.of();
         }
 
         JsonObject data = response.getAsJsonObject("data");
-        Map<Integer, Long> volumes = new HashMap<>();
-        for (Map.Entry<String, com.google.gson.JsonElement> e : data.entrySet()) {
+        Map<Integer, FiveMinuteSnapshot> snapshots = new HashMap<>();
+        for (Map.Entry<String, JsonElement> e : data.entrySet()) {
             JsonObject item = e.getValue().getAsJsonObject();
-            long buyVolume = number(item, "highPriceVolume");
-            long sellVolume = number(item, "lowPriceVolume");
-            // Require activity on both sides; a one-sided spike must not
-            // make an item look liquid enough to flip.
-            volumes.put(Integer.parseInt(e.getKey()), Math.min(buyVolume, sellVolume));
+            long averageHigh = roundedPrice(item, "avgHighPrice", RoundingMode.FLOOR);
+            long averageLow = roundedPrice(item, "avgLowPrice", RoundingMode.CEILING);
+            long highVolume = number(item, "highPriceVolume");
+            long lowVolume = number(item, "lowPriceVolume");
+            FiveMinuteSnapshot snapshot = new FiveMinuteSnapshot(
+                    averageLow, averageHigh, highVolume, lowVolume, bucketTimestamp);
+            if (snapshot.hasUsableAverages()) {
+                snapshots.put(Integer.parseInt(e.getKey()), snapshot);
+            }
         }
-        return Map.copyOf(volumes);
+        return Map.copyOf(snapshots);
     }
 
     public synchronized JsonArray fetchMapping() throws IOException, InterruptedException {
@@ -89,6 +93,15 @@ public final class WikiPriceClient {
         if (response.statusCode() != 200)
             throw new IOException("OSRS Wiki API returned HTTP " + response.statusCode());
         return new JsonParser().parse(response.body());
+    }
+
+    private static long roundedPrice(JsonObject object, String key, RoundingMode roundingMode) {
+        if (!object.has(key) || object.get(key).isJsonNull()) return 0L;
+        try {
+            return object.get(key).getAsBigDecimal().setScale(0, roundingMode).longValueExact();
+        } catch (ArithmeticException | NumberFormatException invalidPrice) {
+            return 0L;
+        }
     }
 
     private static long number(JsonObject object, String key) {
