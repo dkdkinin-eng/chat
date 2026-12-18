@@ -1,0 +1,72 @@
+package com.dkdkinin.smartflipper.market;
+
+/**
+ * Conservative capital allocation rules for a future offer executor.
+ * This class only plans a possible order; it never places or simulates a fill.
+ */
+public final class CapitalAwarePolicy {
+    private CapitalAwarePolicy() {}
+
+    public static final class Plan {
+        private final long quantity;
+        private final long maximumSpend;
+        private final int offerWaitSeconds;
+        private final int maxConcurrentOffers;
+        private final int allocationPercent;
+
+        private Plan(long quantity, long maximumSpend, int offerWaitSeconds,
+                     int maxConcurrentOffers, int allocationPercent) {
+            this.quantity = quantity;
+            this.maximumSpend = maximumSpend;
+            this.offerWaitSeconds = offerWaitSeconds;
+            this.maxConcurrentOffers = maxConcurrentOffers;
+            this.allocationPercent = allocationPercent;
+        }
+
+        public long quantity() { return quantity; }
+        public long maximumSpend() { return maximumSpend; }
+        public int offerWaitSeconds() { return offerWaitSeconds; }
+        public int maxConcurrentOffers() { return maxConcurrentOffers; }
+        public int allocationPercent() { return allocationPercent; }
+        public boolean isFundable() { return quantity > 0 && maximumSpend > 0; }
+    }
+
+    /**
+     * Selects a conservative per-item budget from currently free GP.
+     * The executor must subtract active offer commitments before calling this method.
+     */
+    public static Plan plan(long availableGp, long unitBuyPrice, long itemBuyLimit) {
+        if (availableGp <= 0 || unitBuyPrice <= 0 || itemBuyLimit <= 0) {
+            return new Plan(0, 0, waitFor(availableGp), slotsFor(availableGp), allocationFor(availableGp));
+        }
+
+        int allocation = allocationFor(availableGp);
+        long budget = (availableGp / 100L) * allocation
+                + ((availableGp % 100L) * allocation) / 100L;
+        long quantity = Math.min(itemBuyLimit, budget / unitBuyPrice);
+        long spend = quantity * unitBuyPrice;
+        return new Plan(quantity, spend, waitFor(availableGp),
+                slotsFor(availableGp), allocation);
+    }
+
+    public static int waitFor(long availableGp) {
+        if (availableGp < 1_000L) return 25; // inside the requested 20–30 second window
+        if (availableGp < 10_000L) return 15;
+        if (availableGp < 100_000L) return 10;
+        return 7;
+    }
+
+    public static int allocationFor(long availableGp) {
+        if (availableGp < 1_000L) return 85;
+        if (availableGp < 10_000L) return 70;
+        if (availableGp < 100_000L) return 50;
+        return 35;
+    }
+
+    public static int slotsFor(long availableGp) {
+        if (availableGp < 1_000L) return 1;
+        if (availableGp < 10_000L) return 2;
+        if (availableGp < 100_000L) return 3;
+        return 5;
+    }
+}
