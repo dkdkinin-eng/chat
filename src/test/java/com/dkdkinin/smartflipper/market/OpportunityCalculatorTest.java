@@ -55,4 +55,21 @@ class OpportunityCalculatorTest {
         assertEquals(50L, result.estimatedNetProfitPerItem());
     }
 
+    @Test void rejectsFutureQuoteTimestamps() {
+        long now = 1_800_000_000L;
+        PriceSnapshot price = new PriceSnapshot(4151, 100_000, 110_000,
+                now - 10, now + 120, now);
+        assertTrue(OpportunityCalculator.calculate(
+                price, 8, 500, 60, 10, 1.0).isEmpty());
+    }
+
+    @Test void allowsSmallClockSkewButNeverTreatsItAsNegativeAge() {
+        long now = 1_800_000_000L;
+        PriceSnapshot price = new PriceSnapshot(4151, 100_000, 110_000,
+                now - 10, now + 30, now);
+        Opportunity result = OpportunityCalculator.calculate(
+                price, 8, 500, 60, 10, 1.0).orElseThrow();
+        assertEquals(10L, result.quoteAgeSeconds());
+    }
+
 }
