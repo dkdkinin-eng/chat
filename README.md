@@ -16,7 +16,7 @@ An OSRS Grand Exchange scanner being developed as a Microbot plugin.
 - Tracks partial fills, only manages session-owned offers, collects one slot at a time, verifies returned item quantities and actual inventory GP deltas, and pauses for manual recovery when state is ambiguous.
 - Displays conservative buy/sell references, net GP, ROI, two-sided five-minute volume, buy limit, and quote age in the Microbot overlay.
 
-**Live trading is opt-in and OFF by default.** When enabled, the plugin can place, cancel, and collect real GE offers. It requires the player to be logged in, the GE overview already open, and GP in inventory; it does not yet withdraw from the bank or walk to the GE. Avoid manually changing GE offers, inventory items, or GP while a flip is running. It executes one flip per scan cycle and pauses if items remain unsold or recovery is required. Market prices are indicative, not guaranteed fills or profits. The Wiki's `low` is the latest instant-sell transaction and `high` is the latest instant-buy transaction; these are historical prints, not live order-book bid/ask quotes. The API's five-minute endpoint provides timestamped average prices and aggregate trade volume, not a live queue or depth feed. The displayed low-to-high spread is only a passive-flip hypothesis. Real fills depend on queue position, competing offers, and later market flow.
+**Live trading is opt-in and OFF by default.** The plugin waits for login, walks to the Grand Exchange, and opens the overview before scanning. When live trading is explicitly enabled, it can place, cancel, and collect real GE offers using GP in inventory; it does not yet withdraw from the bank. Avoid manually changing GE offers, inventory items, or GP while a flip is running. It executes one flip per scan cycle and pauses if items remain unsold or recovery is required. Market prices are indicative, not guaranteed fills or profits. The Wiki's `low` is the latest instant-sell transaction and `high` is the latest instant-buy transaction; these are historical prints, not live order-book bid/ask quotes. The API's five-minute endpoint provides timestamped average prices and aggregate trade volume, not a live queue or depth feed. The displayed low-to-high spread is only a passive-flip hypothesis. Real fills depend on queue position, competing offers, and later market flow.
 
 ## Requirements
 
@@ -36,18 +36,12 @@ The plugin JAR is created under `build/libs/SmartFlipper-0.1.0.jar`.
 
 ## Microbot settings
 
-The plugin settings include:
-- Scanner on/off
-- Scan interval
-- Maximum quote age
-- Minimum five-minute volume
-- Minimum estimated return
-- Overlay visibility
-- Optional CSV scan-history recording (top 20 candidates per scan, saved under `~/.microbot/smartflipper/` by UTC date)
-- Separate daily execution CSVs record actual buy/sell fills, collected GP, net cash flow, and residual inventory
-- Live trading toggle (default off)
-- Maximum GP budget per trade (default 100,000 GP; inventory coins only)
-- Minimum estimated net profit per item (default 10 GP)
+The settings panel is intentionally limited to two controls:
+
+- **Capital mode:** Low GP (starter accounts, under 10k), Medium GP (10k–99,999), or High GP (100k+). Low GP is the default.
+- **Enable live trading:** one safety switch, OFF by default. Leave it off while checking navigation and market scanning.
+
+All scan filters, timing, quote-age limits, liquidity thresholds, profit floors, and per-trade bankroll caps are built into the selected mode and are not exposed as extra settings. The mode caps each trade at 9,999 GP (Low), 99,999 GP (Medium), or the available inventory bankroll (High).
 
 ## Scan history
 
@@ -56,14 +50,14 @@ When enabled, Smart Flipper appends the top 20 candidates from each successful s
 ## Live trading safety and limits
 
 - Live trading must be enabled explicitly in plugin settings. It is disabled by default.
-- The plugin refuses to start a live flip when the GE overview is not open, the slot snapshot is invalid, or foreign/mismatched offers are present.
+- The plugin will not scan or start a live flip until it has confirmed the GE overview is open. It also refuses live execution when the slot snapshot is invalid or foreign/mismatched offers are present.
 - Only offers registered after Microbot confirms submission are considered plugin-owned. Unknown offers are never adopted or modified.
 - Buy and sell waits are bounded. Each side can be repriced at most once, and only if a fresh quote still preserves the minimum after-tax profit.
 - Partial buy fills are collected and sized from actual spend. Partial sell fills return the unsold items; if any remain after the single retry, trading pauses.
 - Sell proceeds are measured from the actual GP increase after slot-specific collection. The offer's raw transaction counter is not treated as take-home GP.
 - Actual execution outcomes are saved as `~/.microbot/smartflipper/executions-YYYY-MM-DD.csv`, separate from indicative scan snapshots.
 - A recovery pause is persisted at `~/.microbot/smartflipper/recovery-required.flag`. An `execution-in-progress.flag` is written before any offer so a crash is also detected on restart. Inspect the GE and inventory manually before deleting both files and restarting the plugin.
-- Live mode uses inventory coins only, with a configurable per-trade cap. Bank withdrawals and automatic walking to the GE are not implemented yet.
+- Live mode uses inventory coins only, with a per-trade cap determined by the selected capital mode. Bank withdrawals are not implemented yet.
 - Automation can carry account risk and may be restricted by Jagex rules. Check the current game rules before enabling it.
 
 The scanner's market prices remain indicative, not guaranteed fills or profits. The Wiki's `low` is the latest instant-sell transaction and `high` is the latest instant-buy transaction; these are historical prints, not live order-book bid/ask quotes. The five-minute endpoint provides timestamped average prices and aggregate trade volume, not live queue depth.
