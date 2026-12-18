@@ -141,9 +141,11 @@ final class FlipExecutionCoordinator {
                             retryQuote.estimatedBuyPrice());
                     long retryNetPerItem = retryQuote.estimatedSellPrice()
                             - retryQuote.estimatedTax() - retryPrice;
+                    long retryBudget = Math.min(plan.maximumSpend(),
+                            buyCollection.getGpBalanceAfter());
                     long retryQuantity = retryPrice > 0
                             ? Math.min(plan.quantity(), Math.min(retryQuote.estimatedBuyLimit(),
-                                    plan.maximumSpend() / retryPrice))
+                                    retryBudget / retryPrice))
                             : 0;
                     int retrySlot = firstEmptySlot();
                     if (retryNetPerItem >= minimumNetProfitPerItem
