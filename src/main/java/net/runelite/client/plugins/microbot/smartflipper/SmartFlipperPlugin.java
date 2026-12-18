@@ -46,6 +46,8 @@ public class SmartFlipperPlugin extends Plugin {
     private ScheduledExecutorService scannerExecutor;
     private WikiPriceClient priceClient;
     private ScanHistoryWriter historyWriter;
+    private GrandExchangeReadOnlyGateway geGateway;
+    private volatile String geSlotStatus = "Not checked";
     private ScheduledFuture<?> scanTask;
     private volatile List<Opportunity> opportunities = List.of();
     private volatile String scanStatus = "Waiting for first scan";
@@ -63,6 +65,7 @@ public class SmartFlipperPlugin extends Plugin {
         Path historyDirectory = Paths.get(System.getProperty("user.home"),
                 ".microbot", "smartflipper");
         historyWriter = new ScanHistoryWriter(historyDirectory, 20);
+        geGateway = new GrandExchangeReadOnlyGateway();
         scannerExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread thread = new Thread(r, "SmartFlipper-MarketScanner");
             thread.setDaemon(true);
@@ -100,6 +103,7 @@ public class SmartFlipperPlugin extends Plugin {
                     config.minimumReturnPercent());
             List<Opportunity> found = scanner.scan();
             opportunities = found;
+            updateGeSlotStatus();
             lastScanEpochMillis = System.currentTimeMillis();
             if (config.recordScanHistory() && historyWriter != null) {
                 try {
@@ -118,6 +122,27 @@ public class SmartFlipperPlugin extends Plugin {
             scanStatus = "Market data unavailable: " + failure.getMessage();
             log.warn("Smart Flipper market scan failed: {}", failure.getMessage());
         }
+    }
+
+    private void updateGeSlotStatus() {
+        GrandExchangeReadOnlyGateway gateway = geGateway;
+        if (gateway == null) {
+            geSlotStatus = "Not available";
+            return;
+        }
+        java.util.Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = gateway.snapshot();
+        if (!snapshot.isPresent()) {
+            geSlotStatus = "Unavailable / logged out";
+            return;
+        }
+        long occupied = snapshot.get().stream()
+                .filter(GrandExchangeReadOnlyGateway.SlotSnapshot::isOccupied)
+                .count();
+        geSlotStatus = occupied + " occupied / " + (8 - occupied) + " free";
+    }
+
+    String getGeSlotStatus() {
+        return geSlotStatus;
     }
 
     List<Opportunity> getOpportunities() {
@@ -141,6 +166,8 @@ public class SmartFlipperPlugin extends Plugin {
         }
         priceClient = null;
         historyWriter = null;
+        geGateway = null;
+        geSlotStatus = "Stopped";
         opportunities = List.of();
         scanStatus = "Stopped";
         lastScanEpochMillis = 0;
