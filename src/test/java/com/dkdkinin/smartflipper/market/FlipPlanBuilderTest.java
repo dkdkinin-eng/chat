@@ -15,11 +15,11 @@ class FlipPlanBuilderTest {
     @Test
     void buildsFundablePlanWithinCapitalAllocationAndBuyLimit() {
         Optional<FlipPlanBuilder.Plan> result =
-                FlipPlanBuilder.build(opportunity(100, 120, 2, 18, 10), 1_000, 10);
+                FlipPlanBuilder.build(opportunity(90, 110, 2, 18, 10), 900, 10);
 
         assertTrue(result.isPresent());
         assertEquals(8, result.get().quantity());
-        assertEquals(800, result.get().maximumSpend());
+        assertEquals(720, result.get().maximumSpend());
         assertEquals(18, result.get().estimatedNetProfitPerItem());
         assertEquals(144, result.get().estimatedTotalNetProfit());
         assertEquals(25, result.get().initialWaitSeconds());
