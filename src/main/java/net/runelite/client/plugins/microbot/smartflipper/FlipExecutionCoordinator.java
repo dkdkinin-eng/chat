@@ -89,6 +89,9 @@ final class FlipExecutionCoordinator {
         if (initial == null) {
             return ExecutionResult.failed(Status.FAILED, "No fresh market quote is available for this item.");
         }
+        if (stopRequested.get()) {
+            return ExecutionResult.failed(Status.FAILED, "Plugin is shutting down; no buy offer will be placed.");
+        }
         long currentNetPerItem = initial.estimatedSellPrice() - initial.estimatedTax()
                 - initial.estimatedBuyPrice();
         if (currentNetPerItem < minimumNetProfitPerItem
@@ -251,6 +254,10 @@ final class FlipExecutionCoordinator {
             return inventoryHeld(lifecycle, buyCollection.getTransactedGp(),
                     "Fresh sell price does not preserve the minimum after-tax profit; inventory left untouched.");
         }
+        if (stopRequested.get()) {
+            return inventoryHeld(lifecycle, buyCollection.getTransactedGp(),
+                    "Shutdown requested; bought items remain safely in inventory.");
+        }
 
         BatchResult firstSell = runSellBatch(lifecycle, initial.itemName(), initial.itemId(),
                 buyCollection.getFilledQuantity(), firstSellPrice, plan.initialWaitSeconds());
@@ -261,7 +268,7 @@ final class FlipExecutionCoordinator {
 
         if (lifecycle.remainingInventory() > 0 && !stopRequested.get()) {
             Opportunity retryQuote = freshOpportunity(initial.itemId());
-            if (retryQuote != null) {
+            if (retryQuote != null && !stopRequested.get()) {
                 OptionalLong adjusted = OfferRetryPolicy.sellRetryPrice(initial.itemName(),
                         firstSellPrice, actualBuyCostPerItem, retryAdjustmentPercent,
                         minimumNetProfitPerItem);
