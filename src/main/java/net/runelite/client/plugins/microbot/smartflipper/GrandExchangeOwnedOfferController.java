@@ -43,7 +43,8 @@ final class GrandExchangeOwnedOfferController {
         if (slot < 0 || slot > 7 || itemId <= 0 || side == null) {
             return Result.failed("Invalid owned-offer identity.");
         }
-        if (Microbot.getClient() == null || Microbot.getClient().isClientThread()) {
+        if (Microbot.getClient() == null || Microbot.getClientThread() == null
+                || Microbot.getClient().isClientThread()) {
             return Result.failed("Offer management must run off the client thread.");
         }
         if (!Microbot.isLoggedIn() || !Rs2GrandExchange.isOpen()
@@ -111,10 +112,14 @@ final class GrandExchangeOwnedOfferController {
     }
 
     private boolean abortSpecificSlot(int slot) {
-        Widget widget = Rs2Widget.getWidget(InterfaceID.GE_OFFERS, 7 + slot);
-        if (widget == null) return false;
-        Rectangle bounds = widget.getBounds();
-        if (bounds == null || !Rs2UiHelper.isRectangleWithinCanvas(bounds)) return false;
+        Optional<WidgetTarget> target = Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            Widget widget = Rs2Widget.getWidget(InterfaceID.GE_OFFERS, 7 + slot);
+            if (widget == null) return null;
+            Rectangle bounds = widget.getBounds();
+            if (bounds == null || !Rs2UiHelper.isRectangleWithinCanvas(bounds)) return null;
+            return new WidgetTarget(widget.getId(), new Rectangle(bounds));
+        });
+        if (!target.isPresent()) return false;
 
         NewMenuEntry abort = new NewMenuEntry()
                 .option("Abort offer")
@@ -122,11 +127,21 @@ final class GrandExchangeOwnedOfferController {
                 .identifier(2)
                 .type(MenuAction.CC_OP)
                 .param0(2)
-                .param1(widget.getId())
+                .param1(target.get().widgetId)
                 .itemId(-1)
                 .forceLeftClick(false);
-        Microbot.doInvoke(abort, bounds);
+        Microbot.doInvoke(abort, target.get().bounds);
         return true;
+    }
+
+    private static final class WidgetTarget {
+        private final int widgetId;
+        private final Rectangle bounds;
+
+        private WidgetTarget(int widgetId, Rectangle bounds) {
+            this.widgetId = widgetId;
+            this.bounds = bounds;
+        }
     }
 
     private boolean waitForTerminalState(int slot, int itemId,
