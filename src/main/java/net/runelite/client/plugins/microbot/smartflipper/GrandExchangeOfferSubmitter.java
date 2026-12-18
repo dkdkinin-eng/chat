@@ -63,6 +63,15 @@ final class GrandExchangeOfferSubmitter {
                 || Rs2GrandExchange.isOfferScreenOpen()) {
             return PlacementResult.failed("Log in and open the GE overview before submitting an offer.");
         }
+        Optional<String> resolvedItemName = Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            if (Microbot.getRs2ItemManager() == null) return null;
+            net.runelite.api.ItemComposition composition =
+                    Microbot.getRs2ItemManager().getItemComposition(itemId);
+            return composition == null ? null : composition.getName();
+        });
+        if (!resolvedItemName.isPresent() || !itemName.equalsIgnoreCase(resolvedItemName.get())) {
+            return PlacementResult.failed("Item name does not exactly match Microbot's item ID mapping.");
+        }
 
         Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> beforeOptional =
                 readOnlyGateway.snapshot();
