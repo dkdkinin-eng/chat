@@ -71,6 +71,7 @@ public class SmartFlipperPlugin extends Plugin {
     private volatile long foreignOfferCount;
     private volatile long mismatchedOfferCount;
     private Path recoveryFlagPath;
+    private Path inProgressFlagPath;
 
     @Provides
     SmartFlipperConfig provideConfig(ConfigManager configManager) {
@@ -84,7 +85,11 @@ public class SmartFlipperPlugin extends Plugin {
         Path historyDirectory = Paths.get(System.getProperty("user.home"),
                 ".microbot", "smartflipper");
         recoveryFlagPath = historyDirectory.resolve("recovery-required.flag");
-        executionPaused = Files.exists(recoveryFlagPath);
+        inProgressFlagPath = historyDirectory.resolve("execution-in-progress.flag");
+        executionPaused = Files.exists(recoveryFlagPath) || Files.exists(inProgressFlagPath);
+        if (Files.exists(inProgressFlagPath) && !Files.exists(recoveryFlagPath)) {
+            pauseExecution("Previous live execution was interrupted. Inspect the GE and inventory before resuming.");
+        }
         historyWriter = new ScanHistoryWriter(historyDirectory, 20);
         executionHistoryWriter = new ExecutionHistoryWriter(historyDirectory, 30);
         geGateway = new GrandExchangeReadOnlyGateway();
@@ -260,6 +265,18 @@ public class SmartFlipperPlugin extends Plugin {
         }
 
         try {
+            if (inProgressFlagPath == null) {
+                scanStatus = "Live trading unavailable: execution marker path is missing.";
+                return;
+            }
+            Path markerParent = inProgressFlagPath.getParent();
+            if (markerParent != null) Files.createDirectories(markerParent);
+            String marker = Instant.now() + "," + selectedPlan.opportunity().itemId()
+                    + "," + selectedPlan.opportunity().itemName();
+            Files.write(inProgressFlagPath, marker.getBytes(StandardCharsets.UTF_8),
+                    StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
+                    StandardOpenOption.WRITE);
+
             scanStatus = "Live trading: executing one bounded flip for "
                     + selectedPlan.opportunity().itemName();
             FlipExecutionCoordinator.ExecutionResult result = coordinator.executeOne(
@@ -283,6 +300,12 @@ public class SmartFlipperPlugin extends Plugin {
                     || result.getStatus() == FlipExecutionCoordinator.Status.PARTIAL_UNSOLD
                     || result.getStatus() == FlipExecutionCoordinator.Status.PROFIT_FLOOR_BREACH) {
                 pauseExecution(result.getMessage());
+            } else {
+                try {
+                    Files.deleteIfExists(inProgressFlagPath);
+                } catch (IOException markerFailure) {
+                    pauseExecution("Could not clear execution marker after result: " + markerFailure.getMessage());
+                }
             }
         } catch (RuntimeException failure) {
             pauseExecution("Unexpected execution error: " + failure.getMessage());
