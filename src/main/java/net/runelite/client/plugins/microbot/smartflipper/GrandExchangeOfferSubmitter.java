@@ -1,0 +1,192 @@
+package net.runelite.client.plugins.microbot.smartflipper;
+
+import com.dkdkinin.smartflipper.market.OfferOwnershipReconciler;
+import com.dkdkinin.smartflipper.market.OfferPlacementVerifier;
+import com.dkdkinin.smartflipper.market.OwnedOfferLedger;
+import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.util.grandexchange.GrandExchangeAction;
+import net.runelite.client.plugins.microbot.util.grandexchange.GrandExchangeRequest;
+import net.runelite.client.plugins.microbot.util.grandexchange.GrandExchangeSlots;
+import net.runelite.client.plugins.microbot.util.grandexchange.Rs2GrandExchange;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * Guarded offer submission adapter. It is not scheduled or invoked by the
+ * scanner. A caller must explicitly request one offer from a worker thread.
+ *
+ * The adapter requires an already-open GE screen, snapshots all slots before
+ * and after submission, and grants ownership only after strict verification.
+ */
+final class GrandExchangeOfferSubmitter {
+    private final GrandExchangeReadOnlyGateway readOnlyGateway;
+    private final OwnedOfferLedger ownedOfferLedger;
+    private final OfferOwnershipReconciler ownershipReconciler;
+    private final OfferPlacementVerifier placementVerifier;
+
+    GrandExchangeOfferSubmitter(GrandExchangeReadOnlyGateway readOnlyGateway,
+                                OwnedOfferLedger ownedOfferLedger) {
+        if (readOnlyGateway == null || ownedOfferLedger == null) {
+            throw new IllegalArgumentException("gateway and ownership ledger are required");
+        }
+        this.readOnlyGateway = readOnlyGateway;
+        this.ownedOfferLedger = ownedOfferLedger;
+        this.ownershipReconciler = new OfferOwnershipReconciler();
+        this.placementVerifier = new OfferPlacementVerifier();
+    }
+
+    synchronized PlacementResult placeBuy(String itemName, int itemId, int slot,
+                                           int quantity, int price) {
+        return place(itemName, itemId, OwnedOfferLedger.Side.BUY, slot, quantity, price);
+    }
+
+    synchronized PlacementResult placeSell(String itemName, int itemId,
+                                            int quantity, int price) {
+        return place(itemName, itemId, OwnedOfferLedger.Side.SELL, -1, quantity, price);
+    }
+
+    private PlacementResult place(String itemName, int itemId, OwnedOfferLedger.Side side,
+                                  int requestedSlot, int quantity, int price) {
+        if (itemName == null || itemName.trim().isEmpty() || itemId <= 0
+                || side == null || quantity <= 0 || price <= 0
+                || requestedSlot < -1 || requestedSlot > 7
+                || (side == OwnedOfferLedger.Side.BUY && requestedSlot < 0)) {
+            return PlacementResult.failed("Invalid offer request.");
+        }
+        if (Microbot.getClient() == null || Microbot.getClient().isClientThread()) {
+            return PlacementResult.failed("Offer submission must run off the client thread.");
+        }
+        if (!Microbot.isLoggedIn() || !Rs2GrandExchange.isOpen()
+                || Rs2GrandExchange.isOfferScreenOpen()) {
+            return PlacementResult.failed("Log in and open the GE overview before submitting an offer.");
+        }
+
+        Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> beforeOptional =
+                readOnlyGateway.snapshot();
+        if (!beforeOptional.isPresent()) {
+            return PlacementResult.failed("Could not read all GE slots before submission.");
+        }
+        List<GrandExchangeReadOnlyGateway.SlotSnapshot> before = beforeOptional.get();
+        List<OfferOwnershipReconciler.SlotObservation> beforeObservations = toOwnershipObservations(before);
+        OfferOwnershipReconciler.Result ownership =
+                ownershipReconciler.reconcile(ownedOfferLedger, beforeObservations);
+        if (!ownership.validSnapshot() || ownership.slots().stream()
+                .anyMatch(slot -> slot.status() == OfferOwnershipReconciler.Status.OWNED_MISMATCH)) {
+            return PlacementResult.failed("GE ownership mismatch; refusing to place another offer.");
+        }
+
+        int targetSlot = requestedSlot;
+        if (side == OwnedOfferLedger.Side.SELL) {
+            targetSlot = firstEmptySlot(before);
+        }
+        if (targetSlot < 0 || targetSlot > 7 || before.get(targetSlot).isOccupied()
+                || ownedOfferLedger.get(targetSlot).isPresent()) {
+            return PlacementResult.failed("No verified free slot is available.");
+        }
+
+        GrandExchangeRequest request = GrandExchangeRequest.builder()
+                .slot(GrandExchangeSlots.values()[targetSlot])
+                .action(side == OwnedOfferLedger.Side.BUY ? GrandExchangeAction.BUY : GrandExchangeAction.SELL)
+                .itemName(itemName)
+                .exact(true)
+                .quantity(quantity)
+                .price(price)
+                .percent(0)
+                .closeAfterCompletion(false)
+                .toBank(false)
+                .build();
+
+        boolean requestAccepted = false;
+        String actionError = null;
+        try {
+            // Microbot's GE request helpers are blocking script-thread operations.
+            requestAccepted = Rs2GrandExchange.processOffer(request);
+        } catch (RuntimeException failure) {
+            actionError = failure.getClass().getSimpleName() + ": " + failure.getMessage();
+        }
+
+        Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> afterOptional =
+                readOnlyGateway.snapshot();
+        if (!afterOptional.isPresent()) {
+            return PlacementResult.failed("Post-submit GE snapshot unavailable. Inspect the GE manually; do not retry.");
+        }
+
+        OfferPlacementVerifier.Result verified = placementVerifier.verifyAndRegister(
+                ownedOfferLedger,
+                toPlacementObservations(before),
+                toPlacementObservations(afterOptional.get()),
+                itemId, side, quantity, price, targetSlot, System.currentTimeMillis());
+
+        if (!verified.success()) {
+            return PlacementResult.failed("Offer not safely verified: " + verified.failure()
+                    + (actionError == null ? "" : " (" + actionError + ")"));
+        }
+
+        String message = requestAccepted
+                ? "Offer appeared in the expected slot and ownership was registered."
+                : "Offer appeared and ownership was registered, although Microbot reported an incomplete UI action.";
+        return new PlacementResult(true, verified.slot(), requestAccepted, message);
+    }
+
+    private int firstEmptySlot(List<GrandExchangeReadOnlyGateway.SlotSnapshot> slots) {
+        for (GrandExchangeReadOnlyGateway.SlotSnapshot slot : slots) {
+            if (!slot.isOccupied()) return slot.getSlot();
+        }
+        return -1;
+    }
+
+    private List<OfferOwnershipReconciler.SlotObservation> toOwnershipObservations(
+            List<GrandExchangeReadOnlyGateway.SlotSnapshot> slots) {
+        List<OfferOwnershipReconciler.SlotObservation> observations = new ArrayList<>(8);
+        for (GrandExchangeReadOnlyGateway.SlotSnapshot slot : slots) {
+            OwnedOfferLedger.Side side = null;
+            if (slot.isOccupied()) {
+                side = slot.isSelling() ? OwnedOfferLedger.Side.SELL : OwnedOfferLedger.Side.BUY;
+            }
+            observations.add(new OfferOwnershipReconciler.SlotObservation(
+                    slot.getSlot(), slot.isOccupied(), slot.getItemId(), side));
+        }
+        return observations;
+    }
+
+    private List<OfferPlacementVerifier.SlotObservation> toPlacementObservations(
+            List<GrandExchangeReadOnlyGateway.SlotSnapshot> slots) {
+        List<OfferPlacementVerifier.SlotObservation> observations = new ArrayList<>(8);
+        for (GrandExchangeReadOnlyGateway.SlotSnapshot slot : slots) {
+            OwnedOfferLedger.Side side = null;
+            if (slot.isOccupied()) {
+                side = slot.isSelling() ? OwnedOfferLedger.Side.SELL : OwnedOfferLedger.Side.BUY;
+            }
+            observations.add(new OfferPlacementVerifier.SlotObservation(
+                    slot.getSlot(), slot.isOccupied(), slot.getItemId(), side,
+                    slot.isOccupied() ? slot.getTotalQuantity() : 0,
+                    slot.isOccupied() ? Math.toIntExact(slot.getLimitPrice()) : 0));
+        }
+        return observations;
+    }
+
+    static final class PlacementResult {
+        private final boolean confirmed;
+        private final int slot;
+        private final boolean requestAccepted;
+        private final String message;
+
+        private PlacementResult(boolean confirmed, int slot, boolean requestAccepted, String message) {
+            this.confirmed = confirmed;
+            this.slot = slot;
+            this.requestAccepted = requestAccepted;
+            this.message = message;
+        }
+
+        static PlacementResult failed(String message) {
+            return new PlacementResult(false, -1, false, message);
+        }
+
+        boolean isConfirmed() { return confirmed; }
+        int getSlot() { return slot; }
+        boolean isRequestAccepted() { return requestAccepted; }
+        String getMessage() { return message; }
+    }
+}
