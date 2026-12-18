@@ -10,7 +10,7 @@ An OSRS Grand Exchange scanner being developed as a Microbot plugin.
 - Estimates net margin after GE tax and ranks candidates.
 - Displays the top candidates in a Microbot overlay.
 
-**This build is scan-only. It does not place offers, click game interfaces, or automate trades.** Market prices are indicative, not guaranteed fills or profits.
+**This build is scan-only. It does not place offers, click game interfaces, or automate trades.** Market prices are indicative, not guaranteed fills or profits. The Wiki's `low` is the latest instant-sell transaction and `high` is the latest instant-buy transaction; these are historical prints, not live order-book bid/ask quotes. The displayed low-to-high spread is only a passive-flip hypothesis. Real fills depend on queue position, competing offers, and later market flow.
 
 ## Requirements
 
