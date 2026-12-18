@@ -41,13 +41,18 @@ final class GrandExchangeReadOnlyGateway {
         List<SlotSnapshot> result = new ArrayList<>(SLOT_COUNT);
         for (int slot = 0; slot < SLOT_COUNT; slot++) {
             GrandExchangeOffer offer = offers[slot];
-            if (offer == null || offer.getState() == GrandExchangeOfferState.EMPTY) {
+            if (offer == null) {
                 result.add(SlotSnapshot.empty(slot));
                 continue;
             }
 
             GrandExchangeOfferState state = offer.getState();
             int itemId = offer.getItemId();
+            if (state == GrandExchangeOfferState.EMPTY) {
+                if (itemId != 0) return null;
+                result.add(SlotSnapshot.empty(slot));
+                continue;
+            }
             int filled = offer.getQuantitySold();
             int total = offer.getTotalQuantity();
             long price = offer.getPrice();
