@@ -3,8 +3,6 @@ package net.runelite.client.plugins.microbot.smartflipper;
 import com.google.inject.Inject;
 import com.google.inject.Provides;
 import net.runelite.client.config.ConfigManager;
-import net.runelite.client.events.ConfigChanged;
-import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.ui.overlay.OverlayManager;
@@ -67,6 +65,9 @@ public class SmartFlipperPlugin extends Plugin {
     private volatile List<Opportunity> opportunities = List.of();
     private volatile String scanStatus = "Waiting for first scan";
     private volatile long lastScanEpochMillis;
+    private volatile long lastMarketScanEpochMillis;
+    private volatile long lastWalkAttemptMillis;
+    private volatile long lastOpenAttemptMillis;
     private volatile boolean executionPaused;
     private volatile boolean geSnapshotValid;
     private volatile long foreignOfferCount;
@@ -116,15 +117,9 @@ public class SmartFlipperPlugin extends Plugin {
     private void scheduleScanner() {
         if (scannerExecutor == null || scannerExecutor.isShutdown()) return;
         if (scanTask != null) scanTask.cancel(false);
+        // Poll client/navigation state frequently; actual market scans remain throttled.
         scanTask = scannerExecutor.scheduleWithFixedDelay(
-                this::scanSafely, 5, Math.max(15, config.scanIntervalSeconds()), TimeUnit.SECONDS);
-    }
-
-    @Subscribe
-    public void onConfigChanged(ConfigChanged event) {
-        if ("smartflipper".equals(event.getGroup()) && "scanIntervalSeconds".equals(event.getKey())) {
-            scheduleScanner();
-        }
+                this::scanSafely, 5, 5, TimeUnit.SECONDS);
     }
 
     private void scanSafely() {
@@ -134,6 +129,18 @@ public class SmartFlipperPlugin extends Plugin {
             return;
         }
         try {
+            if (!ensureGrandExchangeOpen()) {
+                return;
+            }
+
+            long now = System.currentTimeMillis();
+            long scanIntervalMillis = Math.max(15, config.scanIntervalSeconds()) * 1000L;
+            if (lastMarketScanEpochMillis > 0
+                    && now - lastMarketScanEpochMillis < scanIntervalMillis) {
+                return;
+            }
+            lastMarketScanEpochMillis = now;
+
             updateGeSlotStatus();
             MarketScanner scanner = new MarketScanner(
                     priceClient,
@@ -161,6 +168,55 @@ public class SmartFlipperPlugin extends Plugin {
             scanStatus = "Market data unavailable: " + failure.getMessage();
             log.warn("Smart Flipper market scan failed: {}", failure.getMessage());
         }
+    }
+
+    /**
+     * Wait for login, route to the GE, and open the overview before any market scan.
+     * Navigation and GE interaction use Microbot's supported helpers; no screen coordinates.
+     */
+    private boolean ensureGrandExchangeOpen() {
+        if (!Microbot.isLoggedIn()) {
+            scanStatus = "Waiting for login";
+            return false;
+        }
+
+        if (Microbot.getClientThread() == null) {
+            scanStatus = "Waiting for client";
+            return false;
+        }
+
+        boolean playerReady = Microbot.getClientThread()
+                .runOnClientThreadOptional(() -> Microbot.getClient().getLocalPlayer() != null)
+                .orElse(false);
+        if (!playerReady) {
+            scanStatus = "Waiting for player";
+            return false;
+        }
+
+        if (Rs2GrandExchange.isOpen()) {
+            return true;
+        }
+
+        long now = System.currentTimeMillis();
+        if (now - lastWalkAttemptMillis >= 30_000) {
+            lastWalkAttemptMillis = now;
+            scanStatus = "Walking to Grand Exchange";
+            boolean routeStarted = Rs2GrandExchange.walkToGrandExchange();
+            log.info("Grand Exchange navigation requested: {}", routeStarted);
+        }
+
+        if (now - lastOpenAttemptMillis >= 5_000) {
+            lastOpenAttemptMillis = now;
+            scanStatus = "Opening Grand Exchange";
+            boolean opened = Rs2GrandExchange.openExchange();
+            if (opened || Rs2GrandExchange.isOpen()) {
+                scanStatus = "Grand Exchange open";
+                return true;
+            }
+        }
+
+        scanStatus = "Heading to Grand Exchange";
+        return Rs2GrandExchange.isOpen();
     }
 
     private void updateGeSlotStatus() {
@@ -371,6 +427,9 @@ public class SmartFlipperPlugin extends Plugin {
         opportunities = List.of();
         scanStatus = "Stopped";
         lastScanEpochMillis = 0;
+        lastMarketScanEpochMillis = 0;
+        lastWalkAttemptMillis = 0;
+        lastOpenAttemptMillis = 0;
         geSnapshotValid = false;
         foreignOfferCount = 0;
         mismatchedOfferCount = 0;
