@@ -126,7 +126,6 @@ public final class OfferLifecycle {
                 || (soldQuantity == 0 && receivedGp != 0)
                 || (soldQuantity > 0 && receivedGp == 0)) return false;
         long nextSellFilled = sellFilled;
-        long nextSellReceivedGp = sellReceivedGp;
         if (!offerActive) {
             try {
                 nextSellFilled = Math.addExact(sellFilled, soldQuantity);
