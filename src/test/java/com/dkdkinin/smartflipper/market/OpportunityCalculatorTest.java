@@ -30,4 +30,20 @@ class OpportunityCalculatorTest {
         PriceSnapshot price = new PriceSnapshot(1, 100, 150, now, now, now);
         assertTrue(OpportunityCalculator.calculate(price, 100, 2, 60, 10, 0.1).isEmpty());
     }
+    @Test void rejectsWhenOnlyOneQuoteSideIsFresh() {
+        long now = 1_800_000_000L;
+        PriceSnapshot price = new PriceSnapshot(4151, 100_000, 110_000,
+                now - 600, now - 10, now);
+        assertTrue(OpportunityCalculator.calculate(
+                price, 8, 500, 60, 10, 1.0).isEmpty());
+    }
+
+    @Test void rejectsMissingQuoteTimestamp() {
+        long now = 1_800_000_000L;
+        PriceSnapshot price = new PriceSnapshot(4151, 100_000, 110_000,
+                0, now - 10, now);
+        assertTrue(OpportunityCalculator.calculate(
+                price, 8, 500, 60, 10, 1.0).isEmpty());
+    }
+
 }
