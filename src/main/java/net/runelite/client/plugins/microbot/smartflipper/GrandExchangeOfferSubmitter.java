@@ -41,12 +41,16 @@ final class GrandExchangeOfferSubmitter {
 
     synchronized PlacementResult placeBuy(String itemName, int itemId, int slot,
                                            int quantity, int price) {
-        return place(itemName, itemId, OwnedOfferLedger.Side.BUY, slot, quantity, price);
+        synchronized (ownedOfferLedger) {
+            return place(itemName, itemId, OwnedOfferLedger.Side.BUY, slot, quantity, price);
+        }
     }
 
     synchronized PlacementResult placeSell(String itemName, int itemId,
                                             int quantity, int price) {
-        return place(itemName, itemId, OwnedOfferLedger.Side.SELL, -1, quantity, price);
+        synchronized (ownedOfferLedger) {
+            return place(itemName, itemId, OwnedOfferLedger.Side.SELL, -1, quantity, price);
+        }
     }
 
     private PlacementResult place(String itemName, int itemId, OwnedOfferLedger.Side side,
