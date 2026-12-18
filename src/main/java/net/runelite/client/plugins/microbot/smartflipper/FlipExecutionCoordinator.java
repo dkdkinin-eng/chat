@@ -27,6 +27,7 @@ final class FlipExecutionCoordinator {
         NO_FILL,
         INVENTORY_HELD,
         PARTIAL_UNSOLD,
+        PROFIT_FLOOR_BREACH,
         RECOVERY_REQUIRED,
         FAILED
     }
@@ -297,6 +298,19 @@ final class FlipExecutionCoordinator {
             return new ExecutionResult(Status.PARTIAL_UNSOLD, buyCollection.getFilledQuantity(),
                     sold, spent, proceeds, remaining,
                     "One bounded sell retry completed. Residual items remain in inventory.");
+        }
+        long requiredNetProfit;
+        try {
+            requiredNetProfit = Math.multiplyExact(minimumNetProfitPerItem,
+                    buyCollection.getFilledQuantity());
+        } catch (ArithmeticException overflow) {
+            requiredNetProfit = Long.MAX_VALUE;
+        }
+        if (cashflow < requiredNetProfit) {
+            return new ExecutionResult(Status.PROFIT_FLOOR_BREACH,
+                    buyCollection.getFilledQuantity(), sold, spent, proceeds, 0,
+                    "Flip completed, but actual net GP fell below the configured profit floor. Net cash flow: "
+                            + cashflow + " GP.");
         }
         return new ExecutionResult(Status.COMPLETE, buyCollection.getFilledQuantity(),
                 sold, spent, proceeds, 0,
