@@ -72,20 +72,37 @@ final class FlipExecutionCoordinator {
             return ExecutionResult.failed(Status.FAILED, "Waiting for a logged-in game session.");
         }
 
-        Opportunity initial = plan.opportunity();
+        Opportunity initial = freshOpportunity(plan.opportunity().itemId());
+        if (initial == null) {
+            return ExecutionResult.failed(Status.FAILED, "No fresh market quote is available for this item.");
+        }
+        long currentNetPerItem = initial.estimatedSellPrice() - initial.estimatedTax()
+                - initial.estimatedBuyPrice();
+        if (currentNetPerItem < minimumNetProfitPerItem
+                || initial.estimatedNetProfitPerItem() < minimumNetProfitPerItem
+                || initial.estimatedBuyPrice() > Integer.MAX_VALUE
+                || initial.estimatedSellPrice() > Integer.MAX_VALUE) {
+            return ExecutionResult.failed(Status.FAILED, "Fresh prices no longer meet the minimum-profit rule.");
+        }
+        long buyQuantity = Math.min(plan.quantity(),
+                Math.min(initial.estimatedBuyLimit(), plan.maximumSpend() / initial.estimatedBuyPrice()));
+        if (buyQuantity <= 0 || buyQuantity > Integer.MAX_VALUE) {
+            return ExecutionResult.failed(Status.FAILED, "Fresh buy price is outside the available capital budget.");
+        }
+
         int buySlot = firstEmptySlot();
         if (buySlot < 0) {
             return ExecutionResult.failed(Status.FAILED, "No confirmed empty GE slot is available.");
         }
 
-        OfferLifecycle lifecycle = new OfferLifecycle(initial.itemId(), buySlot, plan.quantity());
+        OfferLifecycle lifecycle = new OfferLifecycle(initial.itemId(), buySlot, buyQuantity);
         if (!lifecycle.startBuy(nextTimestamp(lifecycle))) {
             return ExecutionResult.failed(Status.RECOVERY_REQUIRED, "Could not initialize buy lifecycle.");
         }
 
         GrandExchangeOfferSubmitter.PlacementResult buyPlacement = submitter.placeBuy(
                 initial.itemName(), initial.itemId(), buySlot,
-                Math.toIntExact(plan.quantity()), Math.toIntExact(initial.estimatedBuyPrice()));
+                Math.toIntExact(buyQuantity), Math.toIntExact(initial.estimatedBuyPrice()));
         if (!buyPlacement.isConfirmed()) {
             lifecycle.requireRecovery();
             return ExecutionResult.failed(Status.RECOVERY_REQUIRED, buyPlacement.getMessage());
@@ -124,7 +141,7 @@ final class FlipExecutionCoordinator {
 
         BuyFillAccounting buyAccounting;
         try {
-            buyAccounting = new BuyFillAccounting(plan.quantity(),
+            buyAccounting = new BuyFillAccounting(buyQuantity,
                     buyCollection.getFilledQuantity(), buyCollection.getTransactedGp());
         } catch (IllegalArgumentException invalidFill) {
             lifecycle.requireRecovery();
