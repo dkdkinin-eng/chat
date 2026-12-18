@@ -1,20 +1,24 @@
 # SmartFlipper
 
-An OSRS Grand Exchange opportunity scanner, being developed as the foundation for a Microbot plugin.
+An OSRS Grand Exchange scanner being developed as a Microbot plugin.
 
-## Development stages
+## Current functionality
 
-1. **Market scanner (current):** read the OSRS Wiki Real-Time Prices API, reject stale/illiquid data, and rank opportunities by estimated net margin.
-2. **Paper trading:** simulate buys and sells without interacting with the game.
-3. **Microbot integration:** add the in-client overlay and GE state handling against the exact Microbot client version.
-4. **Controlled live testing:** optional manual approval, per-trade limits, and loss safeguards.
+- Reads public OSRS Wiki latest prices, five-minute trade volume, and item mapping.
+- Scans members' items with a valid GE buy limit.
+- Rejects missing or stale instant-buy / instant-sell quotes.
+- Estimates net margin after GE tax and ranks candidates.
+- Displays the top candidates in a Microbot overlay.
 
-The scanner does not promise fills or profits. Wiki prices are indicative; actual fills depend on competition, item limits, available offers, and changing markets.
+**This build is scan-only. It does not place offers, click game interfaces, or automate trades.** Market prices are indicative, not guaranteed fills or profits.
 
 ## Requirements
 
 - JDK 17
 - Gradle 8.7 or newer
+- Microbot client 2.6.74 or newer (the compile dependency defaults to 2.6.74)
+
+If compiling against another client release, pass `-PmicrobotClientVersion=VERSION`.
 
 ## Build
 
@@ -22,12 +26,23 @@ The scanner does not promise fills or profits. Wiki prices are indicative; actua
 gradle clean test build
 ```
 
-The scanner library JAR is created under `build/libs/`.
+The plugin JAR is created under `build/libs/SmartFlipper-0.1.0.jar`.
 
-## Current status
+## Microbot settings
 
-This repository starts with the market-data and opportunity-ranking foundation. It is **not yet a loadable Microbot plugin**. Microbot-specific classes and packaging will be added after matching the build to the user's installed Microbot client version.
+The plugin settings include:
+- Scanner on/off
+- Scan interval
+- Maximum quote age
+- Minimum five-minute volume
+- Minimum estimated return
+- Overlay visibility
 
-## Safety
+## Roadmap
 
-The first release is scan-only. It does not log in, place offers, click game interfaces, or attempt to evade game rules.
+1. Confirm the plugin compiles and loads on the target Microbot client.
+2. Add paper trading with simulated fills and tracked realised/unrealised P&L.
+3. Improve ranking for expected GP/hour, liquidity, capital lock-up, buy limits, and fill likelihood.
+4. Only after paper-trading validation, consider controlled live trading with manual approval and strict spend/loss limits.
+
+No profit level is guaranteed. Actual fills depend on competition, available offers, item limits, and market movement.
