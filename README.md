@@ -51,7 +51,7 @@ When enabled, Smart Flipper appends the top 20 candidates from each successful s
 2. Validate price signals against successive snapshots; do not treat a historical high/low print as an executable quote or a simulated fill.
 3. Add paper trading with conservative fill assumptions and tracked realised/unrealised P&L.
 4. Improve ranking for expected GP/hour, liquidity on both sides, capital lock-up, buy limits, and fill likelihood.
-5. Implement a bounded offer state machine: inspect actual GE slot state, wait 5–10 seconds, reprice by a small configurable step only when the updated after-tax margin remains above the floor, wait another 5 seconds, then cancel/confirm slot release and move on. Never retry based only on a timer without confirming whether the offer partially or fully filled.
+5. Implement a bounded offer state machine: inspect actual GE slot state, wait 7 seconds (configurable within 5–10), reprice once by a small step only when a fresh price check preserves the minimum after-tax profit, wait another 5 seconds, then cancel/confirm slot release and move on. The pure retry-price guard is implemented and tested; live offer interaction is not yet enabled. Never retry based only on a timer without confirming whether the offer partially or fully filled.
 6. Only after paper-trading validation, consider controlled live trading with manual approval and strict spend/loss limits.
 
 No profit level is guaranteed. Actual fills depend on competition, available offers, item limits, and market movement.
