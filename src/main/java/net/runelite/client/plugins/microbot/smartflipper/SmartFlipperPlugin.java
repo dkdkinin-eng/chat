@@ -1,0 +1,111 @@
+package net.runelite.client.plugins.microbot.smartflipper;
+
+import com.google.inject.Inject;
+import com.google.inject.Provides;
+import net.runelite.client.config.ConfigManager;
+import net.runelite.client.plugins.Plugin;
+import net.runelite.client.plugins.PluginDescriptor;
+import net.runelite.client.ui.overlay.OverlayManager;
+import com.dkdkinin.smartflipper.market.MarketScanner;
+import com.dkdkinin.smartflipper.market.Opportunity;
+import com.dkdkinin.smartflipper.market.WikiPriceClient;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+@PluginDescriptor(
+        name = "Smart Flipper",
+        description = "Ranks OSRS Grand Exchange opportunities using public market data.",
+        tags = {"grand exchange", "flipping", "market", "prices"},
+        authors = {"dkdkinin-eng"},
+        version = "0.1.0",
+        minClientVersion = "2.6.74",
+        isExternal = true
+)
+public class SmartFlipperPlugin extends Plugin {
+    private static final org.slf4j.Logger log =
+            org.slf4j.LoggerFactory.getLogger(SmartFlipperPlugin.class);
+
+    @Inject
+    private SmartFlipperConfig config;
+
+    @Inject
+    private OverlayManager overlayManager;
+
+    @Inject
+    private SmartFlipperOverlay overlay;
+
+    private ScheduledExecutorService scannerExecutor;
+    private volatile List<Opportunity> opportunities = List.of();
+    private volatile String scanStatus = "Waiting for first scan";
+    private volatile long lastScanEpochMillis;
+
+    @Provides
+    SmartFlipperConfig provideConfig(ConfigManager configManager) {
+        return configManager.getConfig(SmartFlipperConfig.class);
+    }
+
+    @Override
+    protected void startUp() {
+        overlayManager.add(overlay);
+        scannerExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread thread = new Thread(r, "SmartFlipper-MarketScanner");
+            thread.setDaemon(true);
+            return thread;
+        });
+        scannerExecutor.scheduleWithFixedDelay(
+                this::scanSafely, 5, Math.max(15, config.scanIntervalSeconds()), TimeUnit.SECONDS);
+        log.info("Smart Flipper started in scan-only mode. No Grand Exchange offers will be placed.");
+    }
+
+    private void scanSafely() {
+        if (config == null || !config.scanEnabled()) {
+            scanStatus = "Scanner paused in settings";
+            return;
+        }
+        try {
+            MarketScanner scanner = new MarketScanner(
+                    new WikiPriceClient("SmartFlipper/0.1.0 (github.com/dkdkinin-eng/chat)"),
+                    config.maxQuoteAgeSeconds(),
+                    config.minimumVolume5m(),
+                    config.minimumReturnPercent());
+            List<Opportunity> found = scanner.scan();
+            opportunities = found;
+            lastScanEpochMillis = System.currentTimeMillis();
+            scanStatus = found.size() + " qualifying members items";
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            scanStatus = "Scan interrupted";
+        } catch (IOException | RuntimeException failure) {
+            scanStatus = "Market data unavailable: " + failure.getMessage();
+            log.warn("Smart Flipper market scan failed: {}", failure.getMessage());
+        }
+    }
+
+    List<Opportunity> getOpportunities() {
+        return opportunities;
+    }
+
+    String getScanStatus() {
+        return scanStatus;
+    }
+
+    long getLastScanEpochMillis() {
+        return lastScanEpochMillis;
+    }
+
+    @Override
+    protected void shutDown() {
+        if (scannerExecutor != null) {
+            scannerExecutor.shutdownNow();
+            scannerExecutor = null;
+        }
+        opportunities = List.of();
+        scanStatus = "Stopped";
+        lastScanEpochMillis = 0;
+        overlayManager.remove(overlay);
+    }
+}
