@@ -30,11 +30,13 @@ public final class MarketScanner {
         List<Opportunity> results = new ArrayList<>();
         for (JsonElement element : mapping) {
             JsonObject item = element.getAsJsonObject();
-            int id = item.get("id").getAsInt();
+            if (!item.has("members") || !item.get("members").getAsBoolean()) continue;
             if (!item.has("limit") || item.get("limit").isJsonNull()) continue;
+            int id = item.get("id").getAsInt();
             PriceSnapshot price = prices.get(id);
             if (price == null) continue;
-            OpportunityCalculator.calculate(price, item.get("limit").getAsLong(),
+            String name = item.has("name") ? item.get("name").getAsString() : Integer.toString(id);
+            OpportunityCalculator.calculate(name, price, item.get("limit").getAsLong(),
                     volumes.getOrDefault(id, 0L), maxQuoteAgeSeconds,
                     minimumVolume5m, minimumReturnPercent).ifPresent(results::add);
         }
