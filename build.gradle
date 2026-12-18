@@ -5,13 +5,25 @@ plugins {
 group = 'com.dkdkinin'
 version = '0.1.0'
 
+def microbotClientVersion = providers.gradleProperty('microbotClientVersion').getOrElse('2.6.74')
+
 repositories {
+    ivy {
+        name = "microbot-client-github-releases"
+        url = uri("https://github.com/chsami/Microbot/releases/download")
+        patternLayout {
+            artifact "[revision]/[module]-[revision].[ext]"
+        }
+        metadataSources { artifact() }
+    }
     // Google-hosted Maven Central mirror provides resilience during Maven Central rate limits.
     maven { url = uri('https://maven-central.storage-download.googleapis.com/maven2') }
     mavenCentral()
 }
 
 dependencies {
+    // The client supplies RuneLite/Microbot APIs at runtime; do not bundle it into the plugin JAR.
+    compileOnly "com.microbot:microbot:${microbotClientVersion}@jar"
     implementation 'com.google.code.gson:gson:2.11.0'
     testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
 }
@@ -32,7 +44,8 @@ jar {
     manifest {
         attributes(
             'Implementation-Title': 'SmartFlipper',
-            'Implementation-Version': project.version
+            'Implementation-Version': project.version,
+            'Microbot-Client-Version': microbotClientVersion
         )
     }
 }
