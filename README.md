@@ -69,3 +69,5 @@ Offer placement verification is also implemented as a pure tested component: it 
 Guarded Microbot adapters now cover explicit buy/sell submission and owned-slot cancellation/collection. Submission requires an already-open GE overview and verifies the before/after slot snapshots before registering ownership. Cancellation verifies ledger identity, aborts only that slot, collects only that slot (never `collectAll`), then checks the slot is empty and the expected item quantity reached inventory. These adapters are not yet wired into the scanner or automatic trading loop; the plugin remains scan-only until the full execution state machine and recovery path are validated.
 
 Collection verification accounts for both noted and unnoted inventory variants, because Microbot may choose the GE's "Collect-notes" option for multi-item collections.
+
+Sell accounting commits realized GP only after collection is confirmed: the controller measures the inventory coin delta, and the lifecycle records that net amount rather than assuming the offer's raw transaction counter equals take-home proceeds.
