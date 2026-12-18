@@ -66,7 +66,7 @@ public final class WikiPriceClient {
         HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() != 200)
             throw new IOException("OSRS Wiki API returned HTTP " + response.statusCode());
-        return JsonParser.parseString(response.body());
+        return new JsonParser().parse(response.body());
     }
 
     private static long number(JsonObject object, String key) {
