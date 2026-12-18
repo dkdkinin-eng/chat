@@ -146,7 +146,6 @@ final class GrandExchangeOfferSubmitter {
 
         boolean requestAccepted = false;
         String actionError = null;
-        boolean actionAttempted = true;
         try {
             // Microbot's GE request helpers are blocking script-thread operations.
             requestAccepted = Rs2GrandExchange.processOffer(request);
