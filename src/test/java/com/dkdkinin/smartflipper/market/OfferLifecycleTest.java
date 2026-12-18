@@ -32,17 +32,17 @@ class OfferLifecycleTest {
         assertEquals(OfferLifecycle.State.BUY_COLLECT_PENDING, flip.state());
         assertTrue(flip.confirmBuyCollected(5, 3_000));
 
-        assertTrue(flip.startSell(1, 4_000));
-        assertFalse(flip.observeSell(2, 4151, 2, 200, false, 5_000));
-        assertTrue(flip.observeSell(1, 4151, 2, 200, false, 5_000));
+        assertTrue(flip.startSell(0, 4_000));
+        assertFalse(flip.observeSell(1, 4151, 2, 200, false, 5_000));
+        assertTrue(flip.observeSell(0, 4151, 2, 200, false, 5_000));
         assertEquals(OfferLifecycle.State.SELL_COLLECT_PENDING, flip.state());
         assertEquals(3, flip.remainingInventory());
         assertTrue(flip.confirmSellCollected(3, 190, 6_000));
         assertEquals(OfferLifecycle.State.INVENTORY_READY, flip.state());
         assertEquals(190, flip.sellReceivedGp());
 
-        assertTrue(flip.startSell(2, 7_000));
-        assertTrue(flip.observeSell(2, 4151, 3, 330, false, 8_000));
+        assertTrue(flip.startSell(0, 7_000));
+        assertTrue(flip.observeSell(0, 4151, 3, 330, false, 8_000));
         assertEquals(OfferLifecycle.State.SELL_COLLECT_PENDING, flip.state());
         assertEquals(5, flip.sellFilled());
         assertEquals(190, flip.sellReceivedGp());
