@@ -147,8 +147,10 @@ final class FlipExecutionCoordinator {
                             : 0;
                     int retrySlot = firstEmptySlot();
                     if (retryNetPerItem >= minimumNetProfitPerItem
-                            && retryPrice <= Integer.MAX_VALUE && retryQuantity > 0
-                            && retryQuantity <= Integer.MAX_VALUE && retrySlot >= 0) {
+                            && retryPrice <= Integer.MAX_VALUE
+                            && retryQuote.estimatedSellPrice() <= Integer.MAX_VALUE
+                            && retryQuantity > 0 && retryQuantity <= Integer.MAX_VALUE
+                            && retrySlot >= 0) {
                         OfferLifecycle retryLifecycle = new OfferLifecycle(
                                 retryQuote.itemId(), retrySlot, retryQuantity);
                         if (!retryLifecycle.startBuy(nextTimestamp(retryLifecycle))) {
