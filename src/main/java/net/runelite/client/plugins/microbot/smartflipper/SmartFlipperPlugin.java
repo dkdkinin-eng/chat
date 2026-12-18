@@ -157,8 +157,10 @@ public class SmartFlipperPlugin extends Plugin {
                     slot.isOccupied() ? slot.getTotalQuantity() : 0,
                     slot.isOccupied() ? slot.getLimitPrice() : 0));
         }
-        com.dkdkinin.smartflipper.market.OfferOwnershipReconciler.Result reconciled =
-                ownershipReconciler.reconcile(ownedOfferLedger, observations);
+        com.dkdkinin.smartflipper.market.OfferOwnershipReconciler.Result reconciled;
+        synchronized (ownedOfferLedger) {
+            reconciled = ownershipReconciler.reconcile(ownedOfferLedger, observations);
+        }
         if (!reconciled.validSnapshot()) {
             geSlotStatus = "Snapshot rejected";
             return;
@@ -208,7 +210,11 @@ public class SmartFlipperPlugin extends Plugin {
         geGateway = null;
         offerSubmitter = null;
         offerController = null;
-        if (ownedOfferLedger != null) ownedOfferLedger.clear();
+        if (ownedOfferLedger != null) {
+            synchronized (ownedOfferLedger) {
+                ownedOfferLedger.clear();
+            }
+        }
         ownedOfferLedger = null;
         ownershipReconciler = null;
         geSlotStatus = "Stopped";
