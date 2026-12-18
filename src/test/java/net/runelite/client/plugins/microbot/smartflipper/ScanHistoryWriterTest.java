@@ -41,4 +41,21 @@ class ScanHistoryWriterTest {
         assertTrue(csv.contains("First"));
         org.junit.jupiter.api.Assertions.assertFalse(csv.contains("Second"));
     }
+    @Test
+    void prunesHistoryOlderThanThirtyDaysButKeepsOtherFiles() throws Exception {
+        long timestamp = 1_800_000_000_000L;
+        java.time.LocalDate today = java.time.Instant.ofEpochMilli(timestamp)
+                .atZone(java.time.ZoneOffset.UTC).toLocalDate();
+        Path oldFile = tempDirectory.resolve("scan-history-" + today.minusDays(31) + ".csv");
+        Path unrelated = tempDirectory.resolve("notes.csv");
+        Files.writeString(oldFile, "old");
+        Files.writeString(unrelated, "keep");
+
+        ScanHistoryWriter writer = new ScanHistoryWriter(tempDirectory, 20);
+        writer.record(List.of(), timestamp);
+
+        org.junit.jupiter.api.Assertions.assertFalse(Files.exists(oldFile));
+        assertTrue(Files.exists(unrelated));
+    }
+
 }
