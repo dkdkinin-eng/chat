@@ -212,7 +212,8 @@ public class SmartFlipperPlugin extends Plugin {
     }
 
     private void maybeExecute(List<Opportunity> found) {
-        if (!config.liveTradingEnabled() || executionCoordinator == null) return;
+        FlipExecutionCoordinator coordinator = executionCoordinator;
+        if (!config.liveTradingEnabled() || coordinator == null) return;
         if (executionPaused) {
             scanStatus = "Live trading paused: manual recovery required. See recovery-required.flag.";
             return;
@@ -258,7 +259,7 @@ public class SmartFlipperPlugin extends Plugin {
         try {
             scanStatus = "Live trading: executing one bounded flip for "
                     + selectedPlan.opportunity().itemName();
-            FlipExecutionCoordinator.ExecutionResult result = executionCoordinator.executeOne(
+            FlipExecutionCoordinator.ExecutionResult result = coordinator.executeOne(
                     selectedPlan, config.minimumNetProfitPerItem());
             scanStatus = "Live trade " + result.getStatus() + ": " + result.getMessage();
             log.info("Smart Flipper execution {}: {}", result.getStatus(), result.getMessage());
