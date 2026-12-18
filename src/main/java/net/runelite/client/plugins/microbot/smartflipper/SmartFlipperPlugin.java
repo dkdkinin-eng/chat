@@ -42,6 +42,7 @@ public class SmartFlipperPlugin extends Plugin {
     private SmartFlipperOverlay overlay;
 
     private ScheduledExecutorService scannerExecutor;
+    private WikiPriceClient priceClient;
     private ScheduledFuture<?> scanTask;
     private volatile List<Opportunity> opportunities = List.of();
     private volatile String scanStatus = "Waiting for first scan";
@@ -55,6 +56,7 @@ public class SmartFlipperPlugin extends Plugin {
     @Override
     protected void startUp() {
         overlayManager.add(overlay);
+        priceClient = new WikiPriceClient("SmartFlipper/0.1.0 (github.com/dkdkinin-eng/chat)");
         scannerExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread thread = new Thread(r, "SmartFlipper-MarketScanner");
             thread.setDaemon(true);
@@ -85,7 +87,7 @@ public class SmartFlipperPlugin extends Plugin {
         }
         try {
             MarketScanner scanner = new MarketScanner(
-                    new WikiPriceClient("SmartFlipper/0.1.0 (github.com/dkdkinin-eng/chat)"),
+                    priceClient,
                     config.maxQuoteAgeSeconds(),
                     config.minimumVolume5m(),
                     config.minimumReturnPercent());
@@ -121,6 +123,7 @@ public class SmartFlipperPlugin extends Plugin {
             scannerExecutor = null;
             scanTask = null;
         }
+        priceClient = null;
         opportunities = List.of();
         scanStatus = "Stopped";
         lastScanEpochMillis = 0;
