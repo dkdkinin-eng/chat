@@ -83,7 +83,7 @@ final class GrandExchangeOfferSubmitter {
                 long count = net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory.count(itemId);
                 net.runelite.api.ItemComposition composition =
                         Microbot.getRs2ItemManager().getItemComposition(itemId);
-                if (composition == null) return null;
+                if (composition == null) return -1L;
                 int linkedNoteId = composition.getLinkedNoteId();
                 if (linkedNoteId > 0 && linkedNoteId != itemId) {
                     count += net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory.count(linkedNoteId);
