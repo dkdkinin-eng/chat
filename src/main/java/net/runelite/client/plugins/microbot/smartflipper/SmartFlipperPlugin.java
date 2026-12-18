@@ -153,7 +153,9 @@ public class SmartFlipperPlugin extends Plugin {
                         : com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side.BUY;
             }
             observations.add(new com.dkdkinin.smartflipper.market.OfferOwnershipReconciler.SlotObservation(
-                    slot.getSlot(), slot.isOccupied(), slot.getItemId(), side));
+                    slot.getSlot(), slot.isOccupied(), slot.getItemId(), side,
+                    slot.isOccupied() ? slot.getTotalQuantity() : 0,
+                    slot.isOccupied() ? slot.getLimitPrice() : 0));
         }
         com.dkdkinin.smartflipper.market.OfferOwnershipReconciler.Result reconciled =
                 ownershipReconciler.reconcile(ownedOfferLedger, observations);
