@@ -1,0 +1,187 @@
+package net.runelite.client.plugins.microbot.smartflipper;
+
+import net.runelite.api.MenuAction;
+import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.widgets.Widget;
+import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.util.grandexchange.GrandExchangeSlots;
+import net.runelite.client.plugins.microbot.util.grandexchange.Rs2GrandExchange;
+import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
+import net.runelite.client.plugins.microbot.util.menu.NewMenuEntry;
+import net.runelite.client.plugins.microbot.util.misc.Rs2UiHelper;
+import net.runelite.client.plugins.microbot.util.widget.Rs2Widget;
+
+import java.awt.Rectangle;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Slot-specific cancellation and collection. Never calls Microbot's
+ * cancelSpecificOffers/collectAll helpers because those can collect unrelated
+ * completed offers.
+ */
+final class GrandExchangeOwnedOfferController {
+    private static final long CANCEL_TIMEOUT_MILLIS = 5_000;
+    private static final long POLL_INTERVAL_MILLIS = 150;
+
+    private final GrandExchangeReadOnlyGateway gateway;
+    private final com.dkdkinin.smartflipper.market.OwnedOfferLedger ledger;
+
+    GrandExchangeOwnedOfferController(GrandExchangeReadOnlyGateway gateway,
+                                      com.dkdkinin.smartflipper.market.OwnedOfferLedger ledger) {
+        if (gateway == null || ledger == null) {
+            throw new IllegalArgumentException("gateway and ownership ledger are required");
+        }
+        this.gateway = gateway;
+        this.ledger = ledger;
+    }
+
+    synchronized Result cancelAndCollect(int slot,
+                                         int itemId,
+                                         com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side side) {
+        if (slot < 0 || slot > 7 || itemId <= 0 || side == null) {
+            return Result.failed("Invalid owned-offer identity.");
+        }
+        if (Microbot.getClient() == null || Microbot.getClient().isClientThread()) {
+            return Result.failed("Offer management must run off the client thread.");
+        }
+        if (!Microbot.isLoggedIn() || !Rs2GrandExchange.isOpen()
+                || Rs2GrandExchange.isOfferScreenOpen()) {
+            return Result.failed("Log in and open the GE overview before managing an offer.");
+        }
+        if (!ledger.isOwnedAndMatches(slot, itemId, side)) {
+            return Result.failed("Refusing to touch a slot not owned by this plugin.");
+        }
+
+        Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> beforeOptional = gateway.snapshot();
+        if (!beforeOptional.isPresent()) return Result.failed("Could not read the GE slot.");
+        GrandExchangeReadOnlyGateway.SlotSnapshot before = beforeOptional.get().get(slot);
+        if (!matches(before, itemId, side)) {
+            return Result.failed("The live GE slot no longer matches the ownership ledger.");
+        }
+
+        Optional<Integer> inventoryBefore = inventoryCount(itemId);
+        if (!inventoryBefore.isPresent()) return Result.failed("Could not read inventory before collection.");
+
+        if (isActive(before.getState())) {
+            if (!abortSpecificSlot(slot)) {
+                return Result.failed("Could not safely invoke Abort offer on the owned slot.");
+            }
+            if (!waitForTerminalState(slot, itemId, side)) {
+                return Result.failed("Cancellation was not confirmed. The offer remains tracked; do not retry blindly.");
+            }
+        } else if (!isTerminal(before.getState())) {
+            return Result.failed("Unknown offer state; refusing to cancel or collect.");
+        }
+
+        Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> terminalOptional = gateway.snapshot();
+        if (!terminalOptional.isPresent()) return Result.failed("Could not confirm terminal offer state.");
+        GrandExchangeReadOnlyGateway.SlotSnapshot terminal = terminalOptional.get().get(slot);
+        if (!matches(terminal, itemId, side) || !isTerminal(terminal.getState())) {
+            return Result.failed("Terminal slot identity changed; manual recovery required.");
+        }
+
+        long expectedItemDelta = side == com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side.BUY
+                ? terminal.getFilledQuantity()
+                : terminal.getTotalQuantity() - terminal.getFilledQuantity();
+
+        // This is deliberately slot-specific; no collect-all helper is used.
+        Rs2GrandExchange.collectOffer(GrandExchangeSlots.values()[slot], false);
+
+        Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> afterOptional = gateway.snapshot();
+        if (!afterOptional.isPresent()) {
+            return Result.failed("Post-collection snapshot unavailable; ownership remains tracked.");
+        }
+        GrandExchangeReadOnlyGateway.SlotSnapshot after = afterOptional.get().get(slot);
+        if (after.isOccupied()) {
+            return Result.failed("The owned slot is still occupied; ownership remains tracked.");
+        }
+
+        Optional<Integer> inventoryAfter = inventoryCount(itemId);
+        boolean released = ledger.releaseAfterConfirmedEmpty(slot, true);
+        if (!released) {
+            return Result.failed("Slot is empty, but the ownership ledger could not be reconciled.");
+        }
+        if (!inventoryAfter.isPresent()
+                || (long) inventoryAfter.get() - inventoryBefore.get() != expectedItemDelta) {
+            return Result.failed("Slot cleared, but collected item quantity did not match the offer fills; manual recovery required.");
+        }
+        return new Result(true, slot, "Owned offer cancelled/collected and empty slot confirmed.");
+    }
+
+    private boolean abortSpecificSlot(int slot) {
+        Widget widget = Rs2Widget.getWidget(InterfaceID.GE_OFFERS, 7 + slot);
+        if (widget == null) return false;
+        Rectangle bounds = widget.getBounds();
+        if (bounds == null || !Rs2UiHelper.isRectangleWithinCanvas(bounds)) return false;
+
+        NewMenuEntry abort = new NewMenuEntry()
+                .option("Abort offer")
+                .target("")
+                .identifier(2)
+                .type(MenuAction.CC_OP)
+                .param0(2)
+                .param1(widget.getId())
+                .itemId(-1)
+                .forceLeftClick(false);
+        Microbot.doInvoke(abort, bounds);
+        return true;
+    }
+
+    private boolean waitForTerminalState(int slot, int itemId,
+                                         com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side side) {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CANCEL_TIMEOUT_MILLIS);
+        while (System.nanoTime() < deadline) {
+            Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = gateway.snapshot();
+            if (snapshot.isPresent()) {
+                GrandExchangeReadOnlyGateway.SlotSnapshot current = snapshot.get().get(slot);
+                if (!matches(current, itemId, side)) return false;
+                if (isTerminal(current.getState())) return true;
+            }
+            try {
+                Thread.sleep(POLL_INTERVAL_MILLIS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private Optional<Integer> inventoryCount(int itemId) {
+        return Microbot.getClientThread().runOnClientThreadOptional(() -> Rs2Inventory.count(itemId));
+    }
+
+    private boolean matches(GrandExchangeReadOnlyGateway.SlotSnapshot snapshot, int itemId,
+                            com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side side) {
+        return snapshot != null && snapshot.isOccupied() && snapshot.getItemId() == itemId
+                && snapshot.isSelling() == (side == com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side.SELL);
+    }
+
+    private boolean isActive(String state) {
+        return "BUYING".equals(state) || "SELLING".equals(state);
+    }
+
+    private boolean isTerminal(String state) {
+        return "BOUGHT".equals(state) || "SOLD".equals(state)
+                || "CANCELLED_BUY".equals(state) || "CANCELLED_SELL".equals(state);
+    }
+
+    static final class Result {
+        private final boolean success;
+        private final int slot;
+        private final String message;
+
+        private Result(boolean success, int slot, String message) {
+            this.success = success;
+            this.slot = slot;
+            this.message = message;
+        }
+
+        static Result failed(String message) { return new Result(false, -1, message); }
+        boolean isSuccess() { return success; }
+        int getSlot() { return slot; }
+        String getMessage() { return message; }
+    }
+}
