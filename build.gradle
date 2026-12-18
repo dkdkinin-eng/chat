@@ -6,6 +6,8 @@ group = 'com.dkdkinin'
 version = '0.1.0'
 
 repositories {
+    // Google-hosted Maven Central mirror provides resilience during Maven Central rate limits.
+    maven { url = uri('https://maven-central.storage-download.googleapis.com/maven2') }
     mavenCentral()
 }
 
