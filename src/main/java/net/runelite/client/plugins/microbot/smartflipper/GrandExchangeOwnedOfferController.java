@@ -131,8 +131,14 @@ final class GrandExchangeOwnedOfferController {
         }
         long gpDelta = (long) gpAfter.get() - gpBefore.get();
         if (side == com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side.SELL
-                && filledQuantity > 0 && gpDelta <= 0) {
-            return Result.failed("Sell fills were reported but no GP increase was verified; manual recovery required.");
+                && filledQuantity > 0) {
+            if (gpDelta <= 0 || transactedGp <= 0 || gpDelta > transactedGp) {
+                return Result.failed("Sell GP delta does not match the GE transaction counter; manual recovery required.");
+            }
+            long maximumPossibleTax = filledQuantity * 5_000_000L;
+            if (transactedGp - gpDelta > maximumPossibleTax) {
+                return Result.failed("Collected GP differs from the GE transaction counter by more than the maximum possible tax; manual recovery required.");
+            }
         }
         return new Result(true, slot, filledQuantity, transactedGp, expectedItemDelta,
                 gpDelta, gpAfter.get(), "Owned offer collected and empty slot confirmed.");
