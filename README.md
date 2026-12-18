@@ -61,3 +61,5 @@ No profit level is guaranteed. Actual fills depend on competition, available off
 ## Grand Exchange slot audit
 
 The plugin now reads the live eight-slot Grand Exchange state through Microbot's client thread and displays occupied/free counts in the overlay. This is strictly read-only: it does not place, cancel, or collect offers. If the client is logged out, the slot view is unavailable; an incomplete or contradictory client snapshot is rejected rather than treated as empty. This audit is the prerequisite for safe ownership reconciliation before any future offer actions.
+
+The slot audit also reconciles a session-local ownership ledger: matching offers remain plugin-owned, empty slots release ownership only after a complete snapshot, mismatched slots are flagged for recovery, and occupied slots not registered by this plugin are treated as foreign. On restart the ledger starts empty, so pre-existing offers are never adopted or modified.
