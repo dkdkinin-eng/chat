@@ -1,0 +1,322 @@
+package net.runelite.client.plugins.microbot.smartflipper;
+
+import com.dkdkinin.smartflipper.market.BuyFillAccounting;
+import com.dkdkinin.smartflipper.market.FlipPlanBuilder;
+import com.dkdkinin.smartflipper.market.GrandExchangeTax;
+import com.dkdkinin.smartflipper.market.MarketScanner;
+import com.dkdkinin.smartflipper.market.OfferLifecycle;
+import com.dkdkinin.smartflipper.market.OfferRetryPolicy;
+import com.dkdkinin.smartflipper.market.Opportunity;
+import com.dkdkinin.smartflipper.market.WikiPriceClient;
+import net.runelite.client.plugins.microbot.Microbot;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * One-shot, bounded flip coordinator. It is deliberately not scheduled by the
+ * plugin: a future explicit execution control must invoke it from a worker thread.
+ */
+final class FlipExecutionCoordinator {
+    enum Status {
+        COMPLETE,
+        NO_FILL,
+        INVENTORY_HELD,
+        PARTIAL_UNSOLD,
+        RECOVERY_REQUIRED,
+        FAILED
+    }
+
+    private final GrandExchangeReadOnlyGateway gateway;
+    private final GrandExchangeOfferSubmitter submitter;
+    private final GrandExchangeOwnedOfferController controller;
+    private final WikiPriceClient priceClient;
+    private final long maxQuoteAgeSeconds;
+    private final long minimumVolume5m;
+    private final double retryAdjustmentPercent;
+
+    FlipExecutionCoordinator(GrandExchangeReadOnlyGateway gateway,
+                             GrandExchangeOfferSubmitter submitter,
+                             GrandExchangeOwnedOfferController controller,
+                             WikiPriceClient priceClient,
+                             long maxQuoteAgeSeconds,
+                             long minimumVolume5m,
+                             double retryAdjustmentPercent) {
+        if (gateway == null || submitter == null || controller == null || priceClient == null
+                || maxQuoteAgeSeconds <= 0 || minimumVolume5m < 0
+                || !Double.isFinite(retryAdjustmentPercent)
+                || retryAdjustmentPercent <= 0 || retryAdjustmentPercent > 5) {
+            throw new IllegalArgumentException("invalid execution coordinator dependencies or limits");
+        }
+        this.gateway = gateway;
+        this.submitter = submitter;
+        this.controller = controller;
+        this.priceClient = priceClient;
+        this.maxQuoteAgeSeconds = maxQuoteAgeSeconds;
+        this.minimumVolume5m = minimumVolume5m;
+        this.retryAdjustmentPercent = retryAdjustmentPercent;
+    }
+
+    synchronized ExecutionResult executeOne(FlipPlanBuilder.Plan plan, long minimumNetProfitPerItem) {
+        if (plan == null || minimumNetProfitPerItem < 0) {
+            return ExecutionResult.failed(Status.FAILED, "Invalid flip plan.");
+        }
+        if (Microbot.getClient() == null || Microbot.getClientThread() == null
+                || Microbot.getClient().isClientThread()) {
+            return ExecutionResult.failed(Status.FAILED, "Execution must run on a worker thread.");
+        }
+        if (!Microbot.isLoggedIn()) {
+            return ExecutionResult.failed(Status.FAILED, "Waiting for a logged-in game session.");
+        }
+
+        Opportunity initial = plan.opportunity();
+        int buySlot = firstEmptySlot();
+        if (buySlot < 0) {
+            return ExecutionResult.failed(Status.FAILED, "No confirmed empty GE slot is available.");
+        }
+
+        OfferLifecycle lifecycle = new OfferLifecycle(initial.itemId(), buySlot, plan.quantity());
+        if (!lifecycle.startBuy(now())) {
+            return ExecutionResult.failed(Status.RECOVERY_REQUIRED, "Could not initialize buy lifecycle.");
+        }
+
+        GrandExchangeOfferSubmitter.PlacementResult buyPlacement = submitter.placeBuy(
+                initial.itemName(), initial.itemId(), buySlot,
+                Math.toIntExact(plan.quantity()), Math.toIntExact(initial.estimatedBuyPrice()));
+        if (!buyPlacement.isConfirmed()) {
+            lifecycle.requireRecovery();
+            return ExecutionResult.failed(Status.RECOVERY_REQUIRED, buyPlacement.getMessage());
+        }
+
+        if (!waitSeconds(plan.initialWaitSeconds())) {
+            lifecycle.requireRecovery();
+            return ExecutionResult.failed(Status.RECOVERY_REQUIRED, "Interrupted while waiting on the buy offer.");
+        }
+        if (!lifecycle.requestBuyCancel(now())) {
+            lifecycle.requireRecovery();
+            return ExecutionResult.failed(Status.RECOVERY_REQUIRED, "Could not transition buy offer to cancellation.");
+        }
+
+        GrandExchangeOwnedOfferController.Result buyCollection =
+                controller.cancelAndCollect(buyPlacement.getSlot(), initial.itemId(),
+                        com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side.BUY);
+        if (!buyCollection.isSuccess()) {
+            lifecycle.requireRecovery();
+            return ExecutionResult.failed(Status.RECOVERY_REQUIRED, buyCollection.getMessage());
+        }
+        if (!lifecycle.confirmBuyCancelled(buyPlacement.getSlot(), 0, true,
+                buyCollection.getFilledQuantity(), buyCollection.getTransactedGp(), now())) {
+            lifecycle.requireRecovery();
+            return ExecutionResult.failed(Status.RECOVERY_REQUIRED, "Final buy fill did not reconcile.");
+        }
+
+        if (buyCollection.getFilledQuantity() == 0) {
+            return new ExecutionResult(Status.NO_FILL, 0, 0, 0, 0, 0,
+                    "No items were bought; the owned offer was cleared and its slot released.");
+        }
+        if (!lifecycle.confirmBuyCollected(buyCollection.getItemQuantityDelta(), now())) {
+            lifecycle.requireRecovery();
+            return ExecutionResult.failed(Status.RECOVERY_REQUIRED, "Collected buy quantity did not match actual fills.");
+        }
+
+        BuyFillAccounting buyAccounting;
+        try {
+            buyAccounting = new BuyFillAccounting(plan.quantity(),
+                    buyCollection.getFilledQuantity(), buyCollection.getTransactedGp());
+        } catch (IllegalArgumentException invalidFill) {
+            lifecycle.requireRecovery();
+            return ExecutionResult.failed(Status.RECOVERY_REQUIRED, "Actual buy accounting was invalid.");
+        }
+        long actualBuyCostPerItem = buyAccounting.averageUnitCostRoundedUp();
+
+        Opportunity freshSellQuote = freshOpportunity(initial.itemId());
+        if (freshSellQuote == null) {
+            return inventoryHeld(lifecycle, buyCollection.getTransactedGp(),
+                    "Items are safely collected, but no fresh sell quote passed the market filters.");
+        }
+        long firstSellPrice = freshSellQuote.estimatedSellPrice();
+        if (!safeSellPrice(initial.itemName(), firstSellPrice, actualBuyCostPerItem,
+                minimumNetProfitPerItem)) {
+            return inventoryHeld(lifecycle, buyCollection.getTransactedGp(),
+                    "Fresh sell price does not preserve the minimum after-tax profit; inventory left untouched.");
+        }
+
+        BatchResult firstSell = runSellBatch(lifecycle, initial.itemName(), initial.itemId(),
+                buyCollection.getFilledQuantity(), firstSellPrice, plan.initialWaitSeconds());
+        if (!firstSell.success) {
+            lifecycle.requireRecovery();
+            return ExecutionResult.failed(Status.RECOVERY_REQUIRED, firstSell.message);
+        }
+
+        if (lifecycle.remainingInventory() > 0) {
+            Opportunity retryQuote = freshOpportunity(initial.itemId());
+            if (retryQuote != null) {
+                OptionalLong adjusted = OfferRetryPolicy.sellRetryPrice(initial.itemName(),
+                        firstSellPrice, actualBuyCostPerItem, retryAdjustmentPercent,
+                        minimumNetProfitPerItem);
+                if (adjusted.isPresent()) {
+                    long retryPrice = Math.min(adjusted.getAsLong(), retryQuote.estimatedSellPrice());
+                    if (safeSellPrice(initial.itemName(), retryPrice, actualBuyCostPerItem,
+                            minimumNetProfitPerItem)) {
+                        BatchResult retry = runSellBatch(lifecycle, initial.itemName(), initial.itemId(),
+                                lifecycle.remainingInventory(), retryPrice,
+                                OfferRetryPolicy.FINAL_WAIT_SECONDS);
+                        if (!retry.success) {
+                            lifecycle.requireRecovery();
+                            return ExecutionResult.failed(Status.RECOVERY_REQUIRED, retry.message);
+                        }
+                    }
+                }
+            }
+        }
+
+        long sold = lifecycle.sellFilled();
+        long proceeds = lifecycle.sellReceivedGp();
+        long spent = lifecycle.buySpentGp();
+        long cashflow = proceeds - spent;
+        long remaining = lifecycle.remainingInventory();
+        if (remaining > 0) {
+            return new ExecutionResult(Status.PARTIAL_UNSOLD, buyCollection.getFilledQuantity(),
+                    sold, spent, proceeds, remaining,
+                    "One bounded sell retry completed. Residual items remain in inventory.");
+        }
+        return new ExecutionResult(Status.COMPLETE, buyCollection.getFilledQuantity(),
+                sold, spent, proceeds, 0,
+                "Flip completed. Net GP is based on actual collected coins, not estimated prices. Net cash flow: "
+                        + cashflow + " GP.");
+    }
+
+    private BatchResult runSellBatch(OfferLifecycle lifecycle, String itemName, int itemId,
+                                     long quantity, long price, int waitSeconds) {
+        if (quantity <= 0 || quantity > Integer.MAX_VALUE || price <= 0 || price > Integer.MAX_VALUE) {
+            return BatchResult.failed("Sell quantity or price is outside Microbot's supported range.");
+        }
+        GrandExchangeOfferSubmitter.PlacementResult placement = submitter.placeSell(
+                itemName, itemId, (int) quantity, (int) price);
+        if (!placement.isConfirmed()) return BatchResult.failed(placement.getMessage());
+        if (!lifecycle.startSell(placement.getSlot(), now())) {
+            return BatchResult.failed("Could not register the sell offer in the lifecycle.");
+        }
+        if (!waitSeconds(waitSeconds)) {
+            return BatchResult.failed("Interrupted while waiting on the sell offer.");
+        }
+        if (!lifecycle.requestSellCancel(now())) {
+            return BatchResult.failed("Could not transition sell offer to cancellation.");
+        }
+
+        GrandExchangeOwnedOfferController.Result collection = controller.cancelAndCollect(
+                placement.getSlot(), itemId,
+                com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side.SELL);
+        if (!collection.isSuccess()) return BatchResult.failed(collection.getMessage());
+
+        if (!lifecycle.confirmSellCancelled(placement.getSlot(), 0, true,
+                collection.getFilledQuantity(), collection.getTransactedGp(),
+                collection.getItemQuantityDelta(), now())) {
+            return BatchResult.failed("Final sell fill or returned inventory did not reconcile.");
+        }
+        if (!lifecycle.confirmSellCollected(collection.getItemQuantityDelta(),
+                collection.getGpDelta(), now())) {
+            return BatchResult.failed("Collected net GP or residual inventory did not reconcile.");
+        }
+        return new BatchResult(true, "Sell batch collected.");
+    }
+
+    private Opportunity freshOpportunity(int itemId) {
+        try {
+            List<Opportunity> fresh = new MarketScanner(priceClient,
+                    maxQuoteAgeSeconds, minimumVolume5m, 0.0).scan();
+            return fresh.stream().filter(item -> item.itemId() == itemId).findFirst().orElse(null);
+        } catch (IOException | InterruptedException failure) {
+            if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+            return null;
+        }
+    }
+
+    private boolean safeSellPrice(String itemName, long sellPrice, long actualBuyCost,
+                                  long minimumNetProfitPerItem) {
+        if (sellPrice <= 0 || sellPrice > Integer.MAX_VALUE) return false;
+        long tax = GrandExchangeTax.calculate(itemName, sellPrice);
+        return sellPrice - tax - actualBuyCost >= minimumNetProfitPerItem;
+    }
+
+    private int firstEmptySlot() {
+        Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = gateway.snapshot();
+        if (!snapshot.isPresent()) return -1;
+        for (GrandExchangeReadOnlyGateway.SlotSnapshot slot : snapshot.get()) {
+            if (!slot.isOccupied()) return slot.getSlot();
+        }
+        return -1;
+    }
+
+    private boolean waitSeconds(int seconds) {
+        try {
+            TimeUnit.SECONDS.sleep(Math.max(1, seconds));
+            return true;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    private long now() {
+        return System.currentTimeMillis();
+    }
+
+    private ExecutionResult inventoryHeld(OfferLifecycle lifecycle, long spent, String message) {
+        return new ExecutionResult(Status.INVENTORY_HELD, lifecycle.buyFilled(),
+                lifecycle.sellFilled(), spent, lifecycle.sellReceivedGp(),
+                lifecycle.remainingInventory(), message);
+    }
+
+    private static final class BatchResult {
+        private final boolean success;
+        private final String message;
+
+        private BatchResult(boolean success, String message) {
+            this.success = success;
+            this.message = message;
+        }
+
+        private static BatchResult failed(String message) {
+            return new BatchResult(false, message);
+        }
+    }
+
+    static final class ExecutionResult {
+        private final Status status;
+        private final long boughtQuantity;
+        private final long soldQuantity;
+        private final long spentGp;
+        private final long netProceedsGp;
+        private final long remainingInventory;
+        private final String message;
+
+        private ExecutionResult(Status status, long boughtQuantity, long soldQuantity,
+                                long spentGp, long netProceedsGp, long remainingInventory,
+                                String message) {
+            this.status = status;
+            this.boughtQuantity = boughtQuantity;
+            this.soldQuantity = soldQuantity;
+            this.spentGp = spentGp;
+            this.netProceedsGp = netProceedsGp;
+            this.remainingInventory = remainingInventory;
+            this.message = message;
+        }
+
+        private static ExecutionResult failed(Status status, String message) {
+            return new ExecutionResult(status, 0, 0, 0, 0, 0, message);
+        }
+
+        Status getStatus() { return status; }
+        long getBoughtQuantity() { return boughtQuantity; }
+        long getSoldQuantity() { return soldQuantity; }
+        long getSpentGp() { return spentGp; }
+        long getNetProceedsGp() { return netProceedsGp; }
+        long getRemainingInventory() { return remainingInventory; }
+        long getNetCashflowGp() { return netProceedsGp - spentGp; }
+        String getMessage() { return message; }
+    }
+}
