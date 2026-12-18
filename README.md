@@ -44,6 +44,7 @@ The plugin settings include:
 - Minimum estimated return
 - Overlay visibility
 - Optional CSV scan-history recording (top 20 candidates per scan, saved under `~/.microbot/smartflipper/` by UTC date)
+- Separate daily execution CSVs record actual buy/sell fills, collected GP, net cash flow, and residual inventory
 - Live trading toggle (default off)
 - Maximum GP budget per trade (default 100,000 GP; inventory coins only)
 - Minimum estimated net profit per item (default 10 GP)
@@ -60,6 +61,7 @@ When enabled, Smart Flipper appends the top 20 candidates from each successful s
 - Buy and sell waits are bounded. Each side can be repriced at most once, and only if a fresh quote still preserves the minimum after-tax profit.
 - Partial buy fills are collected and sized from actual spend. Partial sell fills return the unsold items; if any remain after the single retry, trading pauses.
 - Sell proceeds are measured from the actual GP increase after slot-specific collection. The offer's raw transaction counter is not treated as take-home GP.
+- Actual execution outcomes are saved as `~/.microbot/smartflipper/executions-YYYY-MM-DD.csv`, separate from indicative scan snapshots.
 - A recovery pause is persisted at `~/.microbot/smartflipper/recovery-required.flag`. Inspect the GE and inventory manually before deleting this file and restarting the plugin.
 - Live mode uses inventory coins only, with a configurable per-trade cap. Bank withdrawals and automatic walking to the GE are not implemented yet.
 - Automation can carry account risk and may be restricted by Jagex rules. Check the current game rules before enabling it.
