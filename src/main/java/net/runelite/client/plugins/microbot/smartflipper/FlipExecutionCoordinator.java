@@ -117,6 +117,9 @@ final class FlipExecutionCoordinator {
             return ExecutionResult.failed(Status.RECOVERY_REQUIRED, "Could not initialize buy lifecycle.");
         }
 
+        if (stopRequested.get()) {
+            return ExecutionResult.failed(Status.FAILED, "Shutdown requested before buy submission.");
+        }
         GrandExchangeOfferSubmitter.PlacementResult buyPlacement = submitter.placeBuy(
                 initial.itemName(), initial.itemId(), buySlot,
                 Math.toIntExact(buyQuantity), Math.toIntExact(initial.estimatedBuyPrice()));
@@ -182,6 +185,10 @@ final class FlipExecutionCoordinator {
                         if (!retryLifecycle.startBuy(nextTimestamp(retryLifecycle))) {
                             return ExecutionResult.failed(Status.RECOVERY_REQUIRED,
                                     "Could not initialize the bounded buy retry.");
+                        }
+                        if (stopRequested.get()) {
+                            return new ExecutionResult(Status.NO_FILL, 0, 0, 0, 0, 0,
+                                    "Shutdown requested before the bounded buy retry.");
                         }
                         GrandExchangeOfferSubmitter.PlacementResult retryPlacement =
                                 submitter.placeBuy(retryQuote.itemName(), retryQuote.itemId(),
@@ -270,6 +277,10 @@ final class FlipExecutionCoordinator {
         BatchResult firstSell = runSellBatch(lifecycle, initial.itemName(), initial.itemId(),
                 buyCollection.getFilledQuantity(), firstSellPrice, plan.initialWaitSeconds());
         if (!firstSell.success) {
+            if (firstSell.stopped) {
+                return inventoryHeld(lifecycle, buyCollection.getTransactedGp(),
+                        firstSell.message);
+            }
             lifecycle.requireRecovery();
             return ExecutionResult.failed(Status.RECOVERY_REQUIRED, firstSell.message);
         }
@@ -327,6 +338,9 @@ final class FlipExecutionCoordinator {
 
     private BatchResult runSellBatch(OfferLifecycle lifecycle, String itemName, int itemId,
                                      long quantity, long price, int waitSeconds) {
+        if (stopRequested.get()) {
+            return BatchResult.stopped("Shutdown requested before sell offer placement; items remain in inventory.");
+        }
         if (quantity <= 0 || quantity > Integer.MAX_VALUE || price <= 0 || price > Integer.MAX_VALUE) {
             return BatchResult.failed("Sell quantity or price is outside Microbot's supported range.");
         }
@@ -357,7 +371,7 @@ final class FlipExecutionCoordinator {
                 collection.getGpDelta(), nextTimestamp(lifecycle))) {
             return BatchResult.failed("Collected net GP or residual inventory did not reconcile.");
         }
-        return new BatchResult(true, "Sell batch collected.");
+        return new BatchResult(true, false, "Sell batch collected.");
     }
 
     private Opportunity freshOpportunity(int itemId) {
@@ -409,15 +423,21 @@ final class FlipExecutionCoordinator {
 
     private static final class BatchResult {
         private final boolean success;
+        private final boolean stopped;
         private final String message;
 
-        private BatchResult(boolean success, String message) {
+        private BatchResult(boolean success, boolean stopped, String message) {
             this.success = success;
+            this.stopped = stopped;
             this.message = message;
         }
 
         private static BatchResult failed(String message) {
-            return new BatchResult(false, message);
+            return new BatchResult(false, false, message);
+        }
+
+        private static BatchResult stopped(String message) {
+            return new BatchResult(false, true, message);
         }
     }
 
