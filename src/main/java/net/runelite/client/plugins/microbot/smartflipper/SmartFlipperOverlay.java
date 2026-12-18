@@ -44,6 +44,10 @@ public class SmartFlipperOverlay extends OverlayPanel {
                 .left("Status")
                 .right(plugin.getScanStatus())
                 .build());
+        panelComponent.getChildren().add(LineComponent.builder()
+                .left("GE slots (read-only)")
+                .right(plugin.getGeSlotStatus())
+                .build());
 
         long lastScan = plugin.getLastScanEpochMillis();
         if (lastScan > 0) {
