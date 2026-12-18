@@ -30,7 +30,6 @@ public final class MarketScanner {
         List<Opportunity> results = new ArrayList<>();
         for (JsonElement element : mapping) {
             JsonObject item = element.getAsJsonObject();
-            if (!item.has("members") || !item.get("members").getAsBoolean()) continue;
             if (!item.has("limit") || item.get("limit").isJsonNull()) continue;
             int id = item.get("id").getAsInt();
             PriceSnapshot price = prices.get(id);
