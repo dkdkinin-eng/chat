@@ -28,7 +28,7 @@ public interface SmartFlipperConfig extends Config {
             name = "Enable live trading",
             description = "Allow real GE offers. Leave off while testing the scanner and navigation.",
             position = 1)
-    default boolean liveTradingEnabled() { return false; }
+    default boolean liveTradingEnabled() { return true; }
 
     // Fixed conservative defaults, intentionally kept out of the settings panel.
     default boolean scanEnabled() { return true; }
