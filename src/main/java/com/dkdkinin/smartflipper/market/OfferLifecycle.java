@@ -27,6 +27,7 @@ public final class OfferLifecycle {
     private long buyFilled;
     private long buySpentGp;
     private long sellFilled;
+    private int sellSlot = -1;
     private long sellReceivedGp;
     private long remainingInventory;
     private long lastObservationMillis;
@@ -75,11 +76,17 @@ public final class OfferLifecycle {
 
     /** Cancellation is not assumed from a timeout; a fresh empty-slot observation is required. */
     public synchronized boolean confirmBuyCancelled(int slot, int observedItemId,
-                                                     boolean slotConfirmedEmpty, long observedAtMillis) {
+                                                     boolean slotConfirmedEmpty, long finalFilledQuantity,
+                                                     long finalSpentGp, long observedAtMillis) {
         if (state != State.BUY_CANCEL_PENDING || slot != buySlot || !slotConfirmedEmpty
                 || !validTime(observedAtMillis)) return false;
         // A non-empty slot must never be treated as a successful cancellation.
-        if (observedItemId != 0) return false;
+        if (observedItemId != 0 || finalFilledQuantity < buyFilled
+                || finalFilledQuantity > requestedQuantity || finalSpentGp < buySpentGp
+                || (finalFilledQuantity == 0 && finalSpentGp != 0)
+                || (finalFilledQuantity > 0 && finalSpentGp == 0)) return false;
+        buyFilled = finalFilledQuantity;
+        buySpentGp = finalSpentGp;
         lastObservationMillis = observedAtMillis;
         remainingInventory = buyFilled;
         state = buyFilled > 0 ? State.BUY_COLLECT_PENDING : State.COMPLETE;
@@ -100,6 +107,7 @@ public final class OfferLifecycle {
         if (state != State.INVENTORY_READY || sellSlot < 0 || sellSlot > 7
                 || sellSlot == buySlot || !validTime(observedAtMillis)) return false;
         lastObservationMillis = observedAtMillis;
+        sellSlot = sellSlot;
         state = State.SELL_PENDING;
         return true;
     }
@@ -107,8 +115,8 @@ public final class OfferLifecycle {
     /** Record a fresh observation of the plugin's sell offer. */
     public synchronized boolean observeSell(int sellSlot, int observedItemId, long soldQuantity,
                                             long receivedGp, boolean offerActive, long observedAtMillis) {
-        if (state != State.SELL_PENDING || sellSlot < 0 || sellSlot > 7
-                || !matches(sellSlot, observedItemId, sellSlot) || !validTime(observedAtMillis)) return false;
+        if (state != State.SELL_PENDING || sellSlot != this.sellSlot
+                || !matches(sellSlot, observedItemId, this.sellSlot) || !validTime(observedAtMillis)) return false;
         if (soldQuantity < sellFilled || soldQuantity > remainingInventory || receivedGp < sellReceivedGp
                 || (soldQuantity == 0 && receivedGp != 0)
                 || (soldQuantity > 0 && receivedGp == 0)) return false;
@@ -131,11 +139,18 @@ public final class OfferLifecycle {
 
     public synchronized boolean confirmSellCancelled(int slot, int observedItemId,
                                                        boolean slotConfirmedEmpty,
+                                                       long finalSoldQuantity, long finalReceivedGp,
                                                        long inventoryQuantity,
                                                        long observedAtMillis) {
-        if (state != State.SELL_CANCEL_PENDING || slot < 0 || slot > 7
+        if (state != State.SELL_CANCEL_PENDING || slot != sellSlot
                 || !slotConfirmedEmpty || observedItemId != 0
                 || !validTime(observedAtMillis)) return false;
+        if (finalSoldQuantity < sellFilled || finalSoldQuantity > remainingInventory
+                || finalReceivedGp < sellReceivedGp
+                || (finalSoldQuantity == 0 && finalReceivedGp != 0)
+                || (finalSoldQuantity > 0 && finalReceivedGp == 0)) return false;
+        sellFilled = finalSoldQuantity;
+        sellReceivedGp = finalReceivedGp;
         long expectedRemaining = remainingInventory - sellFilled;
         if (inventoryQuantity != expectedRemaining) return false;
         remainingInventory = inventoryQuantity;
