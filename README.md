@@ -37,6 +37,11 @@ The plugin settings include:
 - Minimum five-minute volume
 - Minimum estimated return
 - Overlay visibility
+- Optional CSV scan-history recording (top 20 candidates per scan, saved under `~/.microbot/smartflipper/` by UTC date)
+
+## Scan history
+
+When enabled, Smart Flipper appends the top 20 candidates from each successful scan to a daily CSV file under `~/.microbot/smartflipper/`. The rows record observed market snapshots and estimates only; they are not actual or simulated fills.
 
 ## Roadmap
 
