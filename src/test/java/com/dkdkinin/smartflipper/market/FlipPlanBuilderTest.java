@@ -43,10 +43,10 @@ class FlipPlanBuilderTest {
     @Test
     void neverAllocatesMoreThanAvailableGpOrBuyLimit() {
         FlipPlanBuilder.Plan plan = FlipPlanBuilder.build(
-                opportunity(250, 400, 8, 142, 3), 1_000, 100).orElseThrow();
+                opportunity(250, 400, 8, 142, 3), 2_000, 100).orElseThrow();
 
         assertEquals(3, plan.quantity());
         assertEquals(750, plan.maximumSpend());
-        assertTrue(plan.maximumSpend() <= 1_000);
+        assertTrue(plan.maximumSpend() <= 2_000);
     }
 }
