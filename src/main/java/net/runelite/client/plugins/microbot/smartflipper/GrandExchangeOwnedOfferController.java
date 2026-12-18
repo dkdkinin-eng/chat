@@ -37,9 +37,15 @@ final class GrandExchangeOwnedOfferController {
         this.ledger = ledger;
     }
 
-    synchronized Result cancelAndCollect(int slot,
-                                         int itemId,
-                                         com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side side) {
+    Result cancelAndCollect(int slot, int itemId,
+                            com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side side) {
+        synchronized (ledger) {
+            return cancelAndCollectLocked(slot, itemId, side);
+        }
+    }
+
+    private Result cancelAndCollectLocked(int slot, int itemId,
+            com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side side) {
         if (slot < 0 || slot > 7 || itemId <= 0 || side == null) {
             return Result.failed("Invalid owned-offer identity.");
         }
