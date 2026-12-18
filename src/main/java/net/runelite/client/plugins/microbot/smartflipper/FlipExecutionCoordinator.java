@@ -121,8 +121,11 @@ final class FlipExecutionCoordinator {
                 initial.itemName(), initial.itemId(), buySlot,
                 Math.toIntExact(buyQuantity), Math.toIntExact(initial.estimatedBuyPrice()));
         if (!buyPlacement.isConfirmed()) {
-            lifecycle.requireRecovery();
-            return ExecutionResult.failed(Status.RECOVERY_REQUIRED, buyPlacement.getMessage());
+            if (buyPlacement.isActionAttempted()) {
+                lifecycle.requireRecovery();
+                return ExecutionResult.failed(Status.RECOVERY_REQUIRED, buyPlacement.getMessage());
+            }
+            return ExecutionResult.failed(Status.FAILED, buyPlacement.getMessage());
         }
 
         if (!waitSeconds(plan.initialWaitSeconds())) {
@@ -184,9 +187,13 @@ final class FlipExecutionCoordinator {
                                 submitter.placeBuy(retryQuote.itemName(), retryQuote.itemId(),
                                         retrySlot, (int) retryQuantity, (int) retryPrice);
                         if (!retryPlacement.isConfirmed()) {
-                            retryLifecycle.requireRecovery();
-                            return ExecutionResult.failed(Status.RECOVERY_REQUIRED,
-                                    retryPlacement.getMessage());
+                            if (retryPlacement.isActionAttempted()) {
+                                retryLifecycle.requireRecovery();
+                                return ExecutionResult.failed(Status.RECOVERY_REQUIRED,
+                                        retryPlacement.getMessage());
+                            }
+                            return new ExecutionResult(Status.NO_FILL, 0, 0, 0, 0, 0,
+                                    "Buy retry was rejected before clicking; no offer was placed.");
                         }
                         if (!waitSeconds(OfferRetryPolicy.FINAL_WAIT_SECONDS)
                                 || !retryLifecycle.requestBuyCancel(nextTimestamp(retryLifecycle))) {
