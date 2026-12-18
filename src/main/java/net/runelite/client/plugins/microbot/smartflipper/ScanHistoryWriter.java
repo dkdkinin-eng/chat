@@ -12,6 +12,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Locale;
 
@@ -24,6 +25,7 @@ public final class ScanHistoryWriter {
             "timestamp_utc,item_id,item_name,reference_buy_price,reference_sell_price,"
             + "estimated_tax,estimated_net_profit,estimated_return_pct,volume_5m,buy_limit,quote_age_seconds";
     private static final DateTimeFormatter FILE_DATE = DateTimeFormatter.ISO_LOCAL_DATE;
+    private static final int RETENTION_DAYS = 30;
 
     private final Path directory;
     private final int maxCandidates;
@@ -39,6 +41,7 @@ public final class ScanHistoryWriter {
     public synchronized Path record(List<Opportunity> opportunities, long epochMillis) throws IOException {
         Files.createDirectories(directory);
         LocalDate date = Instant.ofEpochMilli(epochMillis).atZone(ZoneOffset.UTC).toLocalDate();
+        pruneOldFiles(date);
         Path file = directory.resolve("scan-history-" + FILE_DATE.format(date) + ".csv");
         boolean needsHeader = !Files.exists(file) || Files.size(file) == 0L;
 
@@ -63,6 +66,26 @@ public final class ScanHistoryWriter {
             }
         }
         return file;
+    }
+
+    private void pruneOldFiles(LocalDate today) throws IOException {
+        LocalDate cutoff = today.minusDays(RETENTION_DAYS);
+        try (java.util.stream.Stream<Path> files = Files.list(directory)) {
+            java.util.Iterator<Path> iterator = files.iterator();
+            while (iterator.hasNext()) {
+                Path candidate = iterator.next();
+                String name = candidate.getFileName().toString();
+                if (!name.startsWith("scan-history-") || !name.endsWith(".csv")) continue;
+                String datePart = name.substring("scan-history-".length(), name.length() - ".csv".length());
+                try {
+                    if (LocalDate.parse(datePart, FILE_DATE).isBefore(cutoff)) {
+                        Files.deleteIfExists(candidate);
+                    }
+                } catch (DateTimeParseException ignored) {
+                    // Leave unrelated or manually renamed files untouched.
+                }
+            }
+        }
     }
 
     private static String csv(String value) {
