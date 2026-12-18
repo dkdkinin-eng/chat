@@ -85,8 +85,9 @@ final class GrandExchangeOfferSubmitter {
                 || ownedOfferLedger.get(targetSlot).isPresent()) {
             return PlacementResult.failed("No verified free slot is available.");
         }
+        final int selectedSlot = targetSlot;
         Optional<Boolean> slotAvailable = Microbot.getClientThread().runOnClientThreadOptional(
-                () -> Rs2GrandExchange.isSlotAvailable(GrandExchangeSlots.values()[targetSlot]));
+                () -> Rs2GrandExchange.isSlotAvailable(GrandExchangeSlots.values()[selectedSlot]));
         if (!slotAvailable.orElse(false)) {
             return PlacementResult.failed("Microbot does not confirm that GE slot is accessible and empty.");
         }
