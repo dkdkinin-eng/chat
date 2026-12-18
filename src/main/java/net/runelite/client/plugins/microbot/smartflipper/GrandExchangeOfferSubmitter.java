@@ -146,6 +146,7 @@ final class GrandExchangeOfferSubmitter {
 
         boolean requestAccepted = false;
         String actionError = null;
+        boolean actionAttempted = true;
         try {
             // Microbot's GE request helpers are blocking script-thread operations.
             requestAccepted = Rs2GrandExchange.processOffer(request);
@@ -154,7 +155,7 @@ final class GrandExchangeOfferSubmitter {
         }
 
         if (!requestAccepted) {
-            return PlacementResult.failed("Microbot did not confirm submission. Inspect the GE manually before retrying."
+            return PlacementResult.failedAfterAction("Microbot did not confirm submission. Inspect the GE manually before retrying."
                     + (actionError == null ? "" : " (" + actionError + ")"));
         }
 
@@ -170,12 +171,12 @@ final class GrandExchangeOfferSubmitter {
                         toPlacementObservations(afterOptional.get()),
                         itemId, side, quantity, price, targetSlot, System.currentTimeMillis());
                 if (verified.success()) {
-                    return new PlacementResult(true, verified.slot(), true,
+                    return new PlacementResult(true, verified.slot(), true, true,
                             "Microbot confirmed submission and the exact offer appeared in the expected slot.");
                 }
                 if (verified.failure() != OfferPlacementVerifier.Failure.NO_NEW_OFFER
                         && verified.failure() != OfferPlacementVerifier.Failure.INVALID_SNAPSHOT) {
-                    return PlacementResult.failed("Offer not safely verified: " + verified.failure()
+                    return PlacementResult.failedAfterAction("Offer not safely verified: " + verified.failure()
                             + ". Inspect the GE manually; do not retry.");
                 }
             }
@@ -183,10 +184,10 @@ final class GrandExchangeOfferSubmitter {
                 Thread.sleep(POST_SUBMIT_POLL_MILLIS);
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
-                return PlacementResult.failed("Interrupted while confirming the new GE offer. Inspect the GE manually.");
+                return PlacementResult.failedAfterAction("Interrupted while confirming the new GE offer. Inspect the GE manually.");
             }
         }
-        return PlacementResult.failed("No matching new offer appeared within the confirmation window. Inspect the GE manually; do not retry blindly.");
+        return PlacementResult.failedAfterAction("No matching new offer appeared within the confirmation window. Inspect the GE manually; do not retry blindly.");
     }
 
     private int firstEmptySlot(List<GrandExchangeReadOnlyGateway.SlotSnapshot> slots) {
@@ -232,22 +233,30 @@ final class GrandExchangeOfferSubmitter {
         private final boolean confirmed;
         private final int slot;
         private final boolean requestAccepted;
+        private final boolean actionAttempted;
         private final String message;
 
-        private PlacementResult(boolean confirmed, int slot, boolean requestAccepted, String message) {
+        private PlacementResult(boolean confirmed, int slot, boolean requestAccepted,
+                                boolean actionAttempted, String message) {
             this.confirmed = confirmed;
             this.slot = slot;
             this.requestAccepted = requestAccepted;
+            this.actionAttempted = actionAttempted;
             this.message = message;
         }
 
         static PlacementResult failed(String message) {
-            return new PlacementResult(false, -1, false, message);
+            return new PlacementResult(false, -1, false, false, message);
+        }
+
+        static PlacementResult failedAfterAction(String message) {
+            return new PlacementResult(false, -1, false, true, message);
         }
 
         boolean isConfirmed() { return confirmed; }
         int getSlot() { return slot; }
         boolean isRequestAccepted() { return requestAccepted; }
+        boolean isActionAttempted() { return actionAttempted; }
         String getMessage() { return message; }
     }
 }
