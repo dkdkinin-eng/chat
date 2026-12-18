@@ -307,6 +307,9 @@ public class SmartFlipperPlugin extends Plugin {
                     pauseExecution("Could not clear execution marker after result: " + markerFailure.getMessage());
                 }
             }
+        } catch (IOException markerFailure) {
+            pauseExecution("Could not persist the execution marker; refusing to continue live trading.");
+            log.error("Smart Flipper could not persist its in-progress marker", markerFailure);
         } catch (RuntimeException failure) {
             pauseExecution("Unexpected execution error: " + failure.getMessage());
             log.error("Smart Flipper stopped live trading after an unexpected error", failure);
