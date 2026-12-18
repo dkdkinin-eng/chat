@@ -78,6 +78,22 @@ final class GrandExchangeOfferSubmitter {
         if (!resolvedItemName.isPresent() || !itemName.equalsIgnoreCase(resolvedItemName.get())) {
             return PlacementResult.failed("Item name does not exactly match Microbot's item ID mapping.");
         }
+        if (side == OwnedOfferLedger.Side.SELL) {
+            Optional<Long> sellableQuantity = Microbot.getClientThread().runOnClientThreadOptional(() -> {
+                long count = net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory.count(itemId);
+                net.runelite.api.ItemComposition composition =
+                        Microbot.getRs2ItemManager().getItemComposition(itemId);
+                if (composition == null) return null;
+                int linkedNoteId = composition.getLinkedNoteId();
+                if (linkedNoteId > 0 && linkedNoteId != itemId) {
+                    count += net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory.count(linkedNoteId);
+                }
+                return count;
+            });
+            if (!sellableQuantity.isPresent() || sellableQuantity.get() < quantity) {
+                return PlacementResult.failed("Not enough matching items are present in inventory to sell.");
+            }
+        }
 
         Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> beforeOptional =
                 readOnlyGateway.snapshot();
