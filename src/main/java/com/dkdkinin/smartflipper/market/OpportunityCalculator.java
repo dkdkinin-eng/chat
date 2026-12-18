@@ -23,7 +23,7 @@ public final class OpportunityCalculator {
             return Optional.empty();
         }
 
-        long age = price.ageOfNewestQuoteSeconds();
+        long age = price.ageOfOldestQuoteSeconds();
         if (age > maxQuoteAgeSeconds || volume5m < minimumVolume5m) {
             return Optional.empty();
         }
