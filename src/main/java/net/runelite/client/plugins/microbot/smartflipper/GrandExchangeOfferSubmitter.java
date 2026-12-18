@@ -129,6 +129,11 @@ final class GrandExchangeOfferSubmitter {
             return PlacementResult.failed("Post-submit GE snapshot unavailable. Inspect the GE manually; do not retry.");
         }
 
+        if (!requestAccepted) {
+            return PlacementResult.failed("Microbot did not confirm submission. Inspect the GE manually before retrying."
+                    + (actionError == null ? "" : " (" + actionError + ")"));
+        }
+
         OfferPlacementVerifier.Result verified = placementVerifier.verifyAndRegister(
                 ownedOfferLedger,
                 toPlacementObservations(before),
@@ -140,10 +145,8 @@ final class GrandExchangeOfferSubmitter {
                     + (actionError == null ? "" : " (" + actionError + ")"));
         }
 
-        String message = requestAccepted
-                ? "Offer appeared in the expected slot and ownership was registered."
-                : "Offer appeared and ownership was registered, although Microbot reported an incomplete UI action.";
-        return new PlacementResult(true, verified.slot(), requestAccepted, message);
+        return new PlacementResult(true, verified.slot(), true,
+                "Microbot confirmed submission and the exact offer appeared in the expected slot.");
     }
 
     private int firstEmptySlot(List<GrandExchangeReadOnlyGateway.SlotSnapshot> slots) {
