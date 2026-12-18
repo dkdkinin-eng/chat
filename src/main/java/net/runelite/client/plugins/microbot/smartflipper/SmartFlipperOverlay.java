@@ -66,9 +66,18 @@ public class SmartFlipperOverlay extends OverlayPanel {
                     .rightColor(Color.GREEN)
                     .build());
             panelComponent.getChildren().add(LineComponent.builder()
-                    .left("  5m volume / limit")
+                    .left("  Buy / sell reference")
+                    .right(String.format(Locale.ENGLISH, "%,d / %,d",
+                            opportunity.estimatedBuyPrice(), opportunity.estimatedSellPrice()))
+                    .build());
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("  5m balanced volume / limit")
                     .right(String.format(Locale.ENGLISH, "%,d / %,d",
                             opportunity.volume5m(), opportunity.estimatedBuyLimit()))
+                    .build());
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left("  Oldest quote")
+                    .right(opportunity.quoteAgeSeconds() + "s")
                     .build());
         }
         if (candidates.isEmpty()) {
