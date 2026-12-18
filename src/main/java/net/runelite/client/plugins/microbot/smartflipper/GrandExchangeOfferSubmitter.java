@@ -78,6 +78,14 @@ final class GrandExchangeOfferSubmitter {
         if (!resolvedItemName.isPresent() || !itemName.equalsIgnoreCase(resolvedItemName.get())) {
             return PlacementResult.failed("Item name does not exactly match Microbot's item ID mapping.");
         }
+        if (side == OwnedOfferLedger.Side.BUY) {
+            long requiredGp = (long) quantity * price;
+            Optional<Long> gpBalance = Microbot.getClientThread().runOnClientThreadOptional(
+                    () -> (long) net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory.count(995));
+            if (!gpBalance.isPresent() || gpBalance.get() < requiredGp) {
+                return PlacementResult.failed("Not enough unreserved GP is present in inventory for this buy offer.");
+            }
+        }
         if (side == OwnedOfferLedger.Side.SELL) {
             Optional<Long> sellableQuantity = Microbot.getClientThread().runOnClientThreadOptional(() -> {
                 long count = net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory.count(itemId);
