@@ -18,8 +18,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * One-shot, bounded flip coordinator. It is deliberately not scheduled by the
- * plugin: a future explicit execution control must invoke it from a worker thread.
+ * One-flip bounded coordinator. The plugin invokes it only when opt-in live
+ * trading is enabled, and always from the scanner worker rather than the client thread.
  */
 final class FlipExecutionCoordinator {
     enum Status {
