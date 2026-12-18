@@ -4,22 +4,37 @@ on:
   push:
   pull_request:
 
+# Serialize builds for the same branch without cancelling an in-progress
+# test/build. This keeps commits from interrupting artifact production.
 concurrency:
-  group: smartflipper-build-${{ github.ref }}
-  cancel-in-progress: true
+  group: smartflipper-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
   test:
+    name: Test and package plugin
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v5
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Test and build
-        run: gradle clean test build
+          cache: gradle
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run tests and build plugin
+        run: gradle --no-daemon clean test build
+
       - name: Upload plugin JAR
         uses: actions/upload-artifact@v4
         with:
