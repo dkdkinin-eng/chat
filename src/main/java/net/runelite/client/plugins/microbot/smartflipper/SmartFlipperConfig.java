@@ -10,7 +10,7 @@ public interface SmartFlipperConfig extends Config {
     @ConfigItem(
             keyName = "scanEnabled",
             name = "Enable market scanner",
-            description = "Fetch and rank public Grand Exchange market data. This version does not place offers.",
+            description = "Pause or resume public Grand Exchange market scanning.",
             position = 0)
     default boolean scanEnabled() {
         return true;
@@ -59,7 +59,7 @@ public interface SmartFlipperConfig extends Config {
     @ConfigItem(
             keyName = "recordScanHistory",
             name = "Record scan history",
-            description = "Save the top 20 indicative candidates per scan to a local CSV file. No offers are placed.",
+            description = "Save the top 20 indicative candidates per scan to a local CSV file.",
             position = 5)
     default boolean recordScanHistory() {
         return true;
@@ -73,4 +73,33 @@ public interface SmartFlipperConfig extends Config {
     default boolean showOverlay() {
         return true;
     }
+    @ConfigItem(
+            keyName = "liveTradingEnabled",
+            name = "Enable live trading",
+            description = "OFF by default. When enabled, the plugin may place, cancel, and collect real GE offers. Requires login, the GE overview open, and GP in inventory. Stop on recovery warnings. Use at your own account risk.",
+            position = 7)
+    default boolean liveTradingEnabled() {
+        return false;
+    }
+
+    @Range(min = 1, max = 2147483647)
+    @ConfigItem(
+            keyName = "maxGpPerTrade",
+            name = "Maximum GP per trade",
+            description = "Hard cap on the GP budget for a single flip. Live mode uses inventory coins only.",
+            position = 8)
+    default int maxGpPerTrade() {
+        return 100_000;
+    }
+
+    @Range(min = 0, max = 1000000)
+    @ConfigItem(
+            keyName = "minimumNetProfitPerItem",
+            name = "Minimum net profit per item",
+            description = "Minimum estimated GP profit after GE tax. Actual collected proceeds are verified separately.",
+            position = 9)
+    default int minimumNetProfitPerItem() {
+        return 10;
+    }
+
 }
