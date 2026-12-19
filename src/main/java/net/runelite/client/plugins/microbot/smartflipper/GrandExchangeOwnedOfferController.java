@@ -59,8 +59,13 @@ final class GrandExchangeOwnedOfferController {
                 || Microbot.getClient().isClientThread()) {
             return Result.failed("Offer management must run off the client thread.");
         }
-        if (!Microbot.isLoggedIn() || !Rs2GrandExchange.isOpen()
-                || Rs2GrandExchange.isOfferScreenOpen() || Rs2Widget.isWidgetVisible(InterfaceID.GeOffers.SETUP)) {
+        Optional<Boolean> overviewReady = Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            net.runelite.api.Client client = Microbot.getClient();
+            return client != null && client.getGameState() == net.runelite.api.GameState.LOGGED_IN
+                    && Rs2GrandExchange.isOpen() && !Rs2GrandExchange.isOfferScreenOpen()
+                    && !Rs2Widget.isWidgetVisible(InterfaceID.GeOffers.SETUP);
+        });
+        if (!overviewReady.orElse(false)) {
             return Result.failed("Log in and open the GE overview before managing an offer.");
         }
         Optional<com.dkdkinin.smartflipper.market.OwnedOfferLedger.OwnedOffer> ownedOptional =
@@ -138,7 +143,9 @@ final class GrandExchangeOwnedOfferController {
 
             // collectOffer may have opened the detail page but failed to observe
             // the close. Return to the overview before the next verified attempt.
-            if (Rs2GrandExchange.isOfferScreenOpen()) {
+            Optional<Boolean> detailOpen = Microbot.getClientThread()
+                    .runOnClientThreadOptional(Rs2GrandExchange::isOfferScreenOpen);
+            if (detailOpen.orElse(false)) {
                 Rs2GrandExchange.backToOverview();
             }
             if (attempt < 3) {
