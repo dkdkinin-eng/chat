@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
@@ -47,6 +48,15 @@ public final class MarketScanner {
      * bankroll. This avoids spending time ranking items the account cannot buy.
      */
     public List<Opportunity> scan(long maximumUnitBudget) throws IOException, InterruptedException {
+        return scan(maximumUnitBudget, null);
+    }
+
+    /**
+     * Scans a curated item universe and filters it against the current per-item bankroll.
+     * A null whitelist retains the unrestricted behavior for existing callers.
+     */
+    public List<Opportunity> scan(long maximumUnitBudget, Set<Integer> allowedItemIds)
+            throws IOException, InterruptedException {
         if (maximumUnitBudget <= 0) {
             throw new IllegalArgumentException("maximumUnitBudget must be positive");
         }
@@ -107,6 +117,7 @@ public final class MarketScanner {
             JsonObject item = element.getAsJsonObject();
             if (!item.has("limit") || item.get("limit").isJsonNull()) continue;
             int id = item.get("id").getAsInt();
+            if (!isAllowedItem(id, allowedItemIds)) continue;
             PriceSnapshot price = prices.get(id);
             if (price == null) continue;
             String name = item.has("name") ? item.get("name").getAsString() : Integer.toString(id);
@@ -121,6 +132,10 @@ public final class MarketScanner {
         results.sort(Comparator.comparingLong(
                 Opportunity::estimatedNetProfitPerItem).reversed());
         return List.copyOf(results);
+    }
+
+    static boolean isAllowedItem(int itemId, Set<Integer> allowedItemIds) {
+        return allowedItemIds == null || allowedItemIds.contains(itemId);
     }
 
     static boolean isWithinUnitBudget(PriceSnapshot price, long maximumUnitBudget) {
