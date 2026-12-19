@@ -1350,6 +1350,8 @@ public class SmartFlipperPlugin extends Plugin {
     private void executePlan(FlipPlanBuilder.Plan selectedPlan, long budget, long workerGeneration) {
         FlipExecutionCoordinator coordinator = executionCoordinator;
         ExecutionHistoryWriter executionHistory = executionHistoryWriter;
+        PendingSellBook workerBook = pendingSellBook;
+        PendingSellStore workerStore = pendingSellStore;
         try {
             if (Thread.currentThread().isInterrupted() || workerGeneration != sessionGeneration) {
                 pauseExecution("Trade worker was interrupted or belongs to an expired game session.");
@@ -1359,23 +1361,31 @@ public class SmartFlipperPlugin extends Plugin {
                 pauseExecution("Execution marker is missing; refusing to submit a buy offer.");
                 return;
             }
-            scanStatus = "Submitting buy offer: " + selectedPlan.opportunity().itemName();
+            if (workerBook == null || workerStore == null) {
+                pauseExecution("Pending-sell persistence is unavailable; refusing to submit.");
+                return;
+            }
+            if (workerGeneration == sessionGeneration) {
+                scanStatus = "Submitting buy offer: " + selectedPlan.opportunity().itemName();
+            }
             log.info("Smart Flipper submitting buy offer: item={} id={} quantity={} limitPrice={} budget={} GP",
                     selectedPlan.opportunity().itemName(), selectedPlan.opportunity().itemId(),
                     selectedPlan.quantity(), selectedPlan.opportunity().estimatedBuyPrice(), budget);
             FlipExecutionCoordinator.ExecutionResult result = coordinator.executeOne(
                     selectedPlan, MINIMUM_NET_PROFIT_PER_ITEM);
-            scanStatus = "Automated trade " + result.getStatus() + ": " + result.getMessage();
+            if (workerGeneration == sessionGeneration) {
+                scanStatus = "Automated trade " + result.getStatus() + ": " + result.getMessage();
+            }
             if (result.getStatus() == FlipExecutionCoordinator.Status.SELL_PENDING) {
                 PendingSellPosition pending = result.getPendingSellPosition();
-                if (pending == null || pendingSellBook == null || pendingSellStore == null
-                        || !pendingSellBook.add(pending)) {
+                if (pending == null || workerBook == null || workerStore == null
+                        || !workerBook.add(pending)) {
                     pauseExecution("A completed buy could not be registered as a unique pending sell.");
                 } else {
                     try {
                         // Persist the sell position before clearing the in-progress
                         // marker. A crash can therefore never orphan a known offer.
-                        pendingSellStore.save(pendingSellBook.snapshot());
+                        workerStore.save(workerBook.snapshot());
                     } catch (IOException persistenceFailure) {
                         pauseExecution("Could not persist the pending sell position: "
                                 + persistenceFailure.getMessage());
@@ -1408,10 +1418,14 @@ public class SmartFlipperPlugin extends Plugin {
                     || result.getStatus() == FlipExecutionCoordinator.Status.PROFIT_FLOOR_BREACH) {
                 if (!executionPaused) pauseExecution(result.getMessage());
             } else {
-                try {
-                    Files.deleteIfExists(inProgressFlagPath);
-                } catch (IOException markerFailure) {
-                    pauseExecution("Could not clear execution marker after result: " + markerFailure.getMessage());
+                if (workerGeneration != sessionGeneration) {
+                    pauseExecution("Trade finished after a session change; inspect the GE and inventory before resuming.");
+                } else {
+                    try {
+                        Files.deleteIfExists(inProgressFlagPath);
+                    } catch (IOException markerFailure) {
+                        pauseExecution("Could not clear execution marker after result: " + markerFailure.getMessage());
+                    }
                 }
             }
         } catch (IOException markerFailure) {
