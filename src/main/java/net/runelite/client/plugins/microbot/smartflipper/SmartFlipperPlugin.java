@@ -76,6 +76,10 @@ public class SmartFlipperPlugin extends Plugin {
 
     private ExecutorService scannerExecutor;
     private ExecutorService executionExecutor;
+    private ExecutorService navigationExecutor;
+    private final AtomicBoolean navigationInProgress = new AtomicBoolean(false);
+    private volatile String navigationTarget = "";
+    private volatile String navigationStatus = "Not started";
     private SmartFlipperScript script;
     private final AtomicBoolean marketScanInProgress = new AtomicBoolean(false);
     private volatile boolean marketScanCompleted = true;
@@ -194,6 +198,11 @@ public class SmartFlipperPlugin extends Plugin {
         });
         scannerExecutor = Executors.newSingleThreadExecutor(r -> {
             Thread thread = new Thread(r, "SmartFlipper-MarketScanner");
+            thread.setDaemon(true);
+            return thread;
+        });
+        navigationExecutor = Executors.newSingleThreadExecutor(r -> {
+            Thread thread = new Thread(r, "SmartFlipper-Navigation");
             thread.setDaemon(true);
             return thread;
         });
@@ -489,6 +498,47 @@ public class SmartFlipperPlugin extends Plugin {
         }
     }
 
+    private void requestNavigation(net.runelite.api.coords.WorldPoint target, int arrivalDistance,
+                                   String targetName) {
+        if (navigationInProgress.get()) return;
+        if (navigationExecutor == null || navigationExecutor.isShutdown()) {
+            navigationStatus = "Navigation executor unavailable";
+            return;
+        }
+        if (!navigationInProgress.compareAndSet(false, true)) return;
+        navigationTarget = targetName;
+        navigationStatus = "Walking to " + targetName;
+        try {
+            navigationExecutor.submit(() -> {
+                try {
+                    WalkerState result = Rs2Walker.walkWithState(target, arrivalDistance);
+                    navigationStatus = result == WalkerState.ARRIVED
+                            ? "Arrived at " + targetName
+                            : targetName + " route " + result + ": " + Rs2Walker.getLastUnreachableReason();
+                } catch (RuntimeException failure) {
+                    navigationStatus = targetName + " navigation error: " + failure.getMessage();
+                    log.warn("Smart Flipper {} navigation failed", targetName, failure);
+                } finally {
+                    navigationInProgress.set(false);
+                }
+            });
+        } catch (RuntimeException rejected) {
+            navigationInProgress.set(false);
+            navigationStatus = targetName + " navigation could not be queued";
+            log.warn("Smart Flipper could not queue {} navigation", targetName, rejected);
+        }
+    }
+
+    private Optional<Integer> distanceToBank() {
+        if (Microbot.getClientThread() == null) return Optional.empty();
+        return Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            net.runelite.api.Client client = Microbot.getClient();
+            net.runelite.api.Player player = client == null ? null : client.getLocalPlayer();
+            if (player == null || player.getWorldLocation() == null) return null;
+            return player.getWorldLocation().distanceTo(BankLocation.GRAND_EXCHANGE.getWorldPoint());
+        });
+    }
+
     private boolean ensureWorkingBankroll() {
         if (!Microbot.isLoggedIn()) {
             loggedInSinceMillis = 0;
@@ -590,16 +640,28 @@ public class SmartFlipperPlugin extends Plugin {
         }
 
         if (!ui.bankOpen) {
-            WalkerState walkState = Rs2Walker.walkStep(
-                    BankLocation.GRAND_EXCHANGE.getWorldPoint(), 4);
-            if (walkState == WalkerState.UNREACHABLE || walkState == WalkerState.EXIT) {
-                scanStatus = currentInventoryGp > 0
-                        ? "Bank route unavailable; using inventory GP"
-                        : "Bank route unavailable; waiting for a valid route";
-                if (currentInventoryGp > 0) bankrollCheckComplete = true;
-                return currentInventoryGp > 0;
+            Optional<Integer> bankDistance = distanceToBank();
+            if (!bankDistance.isPresent()) {
+                scanStatus = "Waiting for bank navigation position";
+                return false;
             }
-            if (walkState != WalkerState.ARRIVED) {
+            if (bankDistance.get() > 4) {
+                if (navigationInProgress.get() && "BANK".equals(navigationTarget)) {
+                    scanStatus = "Walking to Grand Exchange bank";
+                    return false;
+                }
+                if (now - lastBankWalkAttemptMillis < 30_000L) {
+                    scanStatus = navigationStatus.contains("UNREACHABLE")
+                            ? "Bank route unavailable; waiting before retry"
+                            : "Travelling to Grand Exchange bank";
+                    if (currentInventoryGp > 0 && navigationStatus.contains("UNREACHABLE")) {
+                        bankrollCheckComplete = true;
+                        return true;
+                    }
+                    return false;
+                }
+                lastBankWalkAttemptMillis = now;
+                requestNavigation(BankLocation.GRAND_EXCHANGE.getWorldPoint(), 4, "BANK");
                 scanStatus = "Walking to Grand Exchange bank";
                 return false;
             }
@@ -744,13 +806,20 @@ public class SmartFlipperPlugin extends Plugin {
                 return false;
             }
 
-            WalkerState walkState = Rs2Walker.walkStep(
-                    BankLocation.GRAND_EXCHANGE.getWorldPoint(), GE_ARRIVAL_DISTANCE_TILES);
-            if (walkState == WalkerState.UNREACHABLE || walkState == WalkerState.EXIT) {
-                scanStatus = "GE route unavailable: " + Rs2Walker.getLastUnreachableReason();
-            } else {
+            if (navigationInProgress.get() && "GE".equals(navigationTarget)) {
                 scanStatus = "Walking to Grand Exchange";
+                return false;
             }
+            if (now - lastWalkAttemptMillis < 30_000L) {
+                scanStatus = navigationStatus.contains("UNREACHABLE") || navigationStatus.contains("EXIT")
+                        ? "GE route unavailable; waiting before retry"
+                        : "Travelling to Grand Exchange";
+                return false;
+            }
+            lastWalkAttemptMillis = now;
+            requestNavigation(BankLocation.GRAND_EXCHANGE.getWorldPoint(),
+                    GE_ARRIVAL_DISTANCE_TILES, "GE");
+            scanStatus = "Walking to Grand Exchange";
             return false;
         }
 
@@ -1417,6 +1486,10 @@ public class SmartFlipperPlugin extends Plugin {
             scannerExecutor.shutdownNow();
             scannerExecutor = null;
         }
+        if (navigationExecutor != null) {
+            navigationExecutor.shutdownNow();
+            navigationExecutor = null;
+        }
         if (executionExecutor != null) {
             // Interrupt a worker parked in the global manual-pause wait as well
             // as any polling sleep. The in-progress marker remains for recovery
@@ -1457,6 +1530,9 @@ public class SmartFlipperPlugin extends Plugin {
         pendingSellRetryAfterMillis.clear();
         marketScanInProgress.set(false);
         marketScanCompleted = true;
+        navigationInProgress.set(false);
+        navigationTarget = "";
+        navigationStatus = "Stopped";
         sessionReady = false;
         bankrollReadyForWorkflow = false;
         geReadyForWorkflow = false;
