@@ -23,7 +23,7 @@ public class SmartFlipperOverlay extends OverlayPanel {
         super(plugin);
         this.plugin = plugin;
         this.config = config;
-        setPosition(OverlayPosition.BOTTOM_LEFT);
+        setPosition(OverlayPosition.ABOVE_CHATBOX_RIGHT);
     }
 
     @Override
@@ -63,7 +63,7 @@ public class SmartFlipperOverlay extends OverlayPanel {
         }
         if (candidates.isEmpty() && plugin.getLastScanEpochMillis() > 0) {
             panelComponent.getChildren().add(LineComponent.builder()
-                    .left("No opportunities yet")
+                    .left("No qualifying flips")
                     .build());
         }
         return super.render(graphics);
