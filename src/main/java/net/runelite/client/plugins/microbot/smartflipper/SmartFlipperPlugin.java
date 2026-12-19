@@ -116,6 +116,7 @@ public class SmartFlipperPlugin extends Plugin {
     private volatile long lastWalkAttemptMillis;
     private volatile long lastBankWalkAttemptMillis;
     private volatile long lastBankOpenAttemptMillis;
+    private volatile long lastPinAttemptMillis;
     private volatile long pendingBankWithdrawalStartGp;
     private volatile long pendingBankWithdrawalTargetGp;
     private volatile long pendingBankWithdrawalStartedAtMillis;
@@ -274,6 +275,7 @@ public class SmartFlipperPlugin extends Plugin {
         lastWalkAttemptMillis = 0;
         lastBankWalkAttemptMillis = 0;
         lastBankOpenAttemptMillis = 0;
+        lastPinAttemptMillis = 0;
         geSnapshotValid = false;
         lastGeAuditEpochMillis = 0;
         lastMarketScanEpochMillis = 0;
@@ -883,6 +885,11 @@ public class SmartFlipperPlugin extends Plugin {
         // It uses the active Microbot profile when one is configured; otherwise
         // the overlay explains that manual PIN entry is required.
         if (ui.bankPinVisible) {
+            if (now - lastPinAttemptMillis < 2_500L) {
+                scanStatus = "Waiting for Bank PIN response";
+                return false;
+            }
+            lastPinAttemptMillis = now;
             boolean pinHandled = Rs2Bank.handleBankPin();
             scanStatus = pinHandled
                     ? "Bank PIN submitted; waiting for GE interface"
