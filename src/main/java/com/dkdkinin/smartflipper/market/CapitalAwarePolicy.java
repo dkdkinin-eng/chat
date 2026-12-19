@@ -57,7 +57,7 @@ public final class CapitalAwarePolicy {
     }
 
     public static int allocationFor(long availableGp) {
-        if (availableGp < 1_000L) return 85;
+        if (availableGp < 1_000L) return 100;
         if (availableGp < 10_000L) return 70;
         if (availableGp < 100_000L) return 50;
         return 35;
