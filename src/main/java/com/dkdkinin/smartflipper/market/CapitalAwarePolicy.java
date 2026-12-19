@@ -1,7 +1,7 @@
 package com.dkdkinin.smartflipper.market;
 
 /**
- * Conservative capital allocation rules for a future offer executor.
+ * Progressive order sizing against the available bankroll.
  * This class only plans a possible order; it never places or simulates a fill.
  */
 public final class CapitalAwarePolicy {
@@ -59,10 +59,9 @@ public final class CapitalAwarePolicy {
     }
 
     public static int allocationFor(long availableGp) {
-        if (availableGp < 1_000L) return 100;
-        if (availableGp < 10_000L) return 70;
-        if (availableGp < 100_000L) return 50;
-        return 35;
+        // The user explicitly wants the available bankroll put to work.
+        // Buy quantity is still capped by the item GE limit and integer bounds.
+        return availableGp > 0 ? 100 : 0;
     }
 
     public static int slotsFor(long availableGp) {
