@@ -18,6 +18,9 @@ import net.runelite.client.plugins.microbot.util.bank.Rs2Bank;
 import net.runelite.client.plugins.microbot.util.bank.enums.BankLocation;
 import net.runelite.client.plugins.microbot.util.grandexchange.Rs2GrandExchange;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
+import net.runelite.client.plugins.microbot.util.walker.Rs2Walker;
+import net.runelite.client.plugins.microbot.util.walker.WalkerState;
+import net.runelite.client.plugins.microbot.api.npc.models.Rs2NpcModel;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -473,35 +476,46 @@ public class SmartFlipperPlugin extends Plugin {
             return true;
         }
 
-        // A detail/setup page is returned to the overview without touching offers.
-        if (Rs2GrandExchange.isOfferScreenOpen() || net.runelite.client.plugins.microbot.util.widget.Rs2Widget.isWidgetVisible(net.runelite.api.gameval.InterfaceID.GeOffers.SETUP)) {
+        Optional<UiSnapshot> uiSnapshot = readUiSnapshot();
+        if (!uiSnapshot.isPresent()) {
+            scanStatus = "Waiting for bank/GE interface snapshot";
+            return false;
+        }
+        UiSnapshot ui = uiSnapshot.get();
+
+        // Leave any GE detail page before travelling to the bank.
+        if (ui.geOfferScreen || ui.geSetupVisible) {
             Rs2GrandExchange.backToOverview();
             scanStatus = "Returning to GE overview before bank access";
             return false;
         }
-        if (Rs2GrandExchange.isOpen()) Rs2GrandExchange.closeExchange();
+        if (ui.geOpen) {
+            Rs2GrandExchange.closeExchange();
+            scanStatus = "Closing GE before bank access";
+            return false;
+        }
 
-        if (!Rs2Bank.isOpen()) {
-            if (now - lastBankWalkAttemptMillis >= 30_000L) {
-                lastBankWalkAttemptMillis = now;
-                scanStatus = "Walking to Grand Exchange bank";
-                boolean nearBank = Rs2Bank.walkToBank(BankLocation.GRAND_EXCHANGE);
-                if (!nearBank && !Rs2Bank.isOpen()) {
-                    scanStatus = currentInventoryGp > 0
-                            ? "Bank route unavailable; using inventory GP"
-                            : "Travelling to Grand Exchange bank";
-                    if (currentInventoryGp > 0) bankrollCheckComplete = true;
-                    return currentInventoryGp > 0;
-                }
-            } else {
+        if (!ui.bankOpen) {
+            WalkerState walkState = Rs2Walker.walkStep(
+                    BankLocation.GRAND_EXCHANGE.getWorldPoint(), 4);
+            if (walkState == WalkerState.UNREACHABLE || walkState == WalkerState.EXIT) {
                 scanStatus = currentInventoryGp > 0
                         ? "Bank route unavailable; using inventory GP"
-                        : "Travelling to Grand Exchange bank";
+                        : "Bank route unavailable; waiting for a valid route";
                 if (currentInventoryGp > 0) bankrollCheckComplete = true;
                 return currentInventoryGp > 0;
             }
+            if (walkState != WalkerState.ARRIVED) {
+                scanStatus = "Walking to Grand Exchange bank";
+                return false;
+            }
         }
 
+        if (now - lastBankOpenAttemptMillis < 3_000L) {
+            scanStatus = "Waiting for bank interface confirmation";
+            return false;
+        }
+        lastBankOpenAttemptMillis = now;
         scanStatus = "Opening bank and checking GP";
         if (!Rs2Bank.openBank()) {
             scanStatus = currentInventoryGp > 0
@@ -510,6 +524,7 @@ public class SmartFlipperPlugin extends Plugin {
             if (currentInventoryGp > 0) bankrollCheckComplete = true;
             return currentInventoryGp > 0;
         }
+        lastBankOpenAttemptMillis = 0;
         if (Rs2Bank.getBankLiveEpoch() <= 0) {
             // A missing bank-container snapshot must not trap a starter account
             // in a bank/GE loop when it already has usable inventory GP.
@@ -635,6 +650,7 @@ public class SmartFlipperPlugin extends Plugin {
 
         if (distanceToGe.get() > GE_ARRIVAL_DISTANCE_TILES) {
             geOverviewSinceMillis = 0;
+            geReadyForWorkflow = false;
             // Once the player has reached the GE, never pull them back after
             // they intentionally walk away. Wait for them to return manually.
             if (reachedGrandExchange) {
@@ -642,25 +658,30 @@ public class SmartFlipperPlugin extends Plugin {
                 return false;
             }
 
-            if (now - lastWalkAttemptMillis >= 30_000) {
-                lastWalkAttemptMillis = now;
-                scanStatus = "Walking to Grand Exchange";
-                boolean routeStarted = Rs2GrandExchange.walkToGrandExchange();
-                log.info("Grand Exchange navigation requested: {}", routeStarted);
+            WalkerState walkState = Rs2Walker.walkStep(
+                    BankLocation.GRAND_EXCHANGE.getWorldPoint(), GE_ARRIVAL_DISTANCE_TILES);
+            if (walkState == WalkerState.UNREACHABLE || walkState == WalkerState.EXIT) {
+                scanStatus = "GE route unavailable: " + Rs2Walker.getLastUnreachableReason();
             } else {
-                scanStatus = "Travelling to Grand Exchange";
+                scanStatus = "Walking to Grand Exchange";
             }
             return false;
         }
 
         reachedGrandExchange = true;
-        if (Rs2GrandExchange.isOfferScreenOpen() || net.runelite.client.plugins.microbot.util.widget.Rs2Widget.isWidgetVisible(net.runelite.api.gameval.InterfaceID.GeOffers.SETUP)) {
+        Optional<UiSnapshot> uiSnapshot = readUiSnapshot();
+        if (!uiSnapshot.isPresent()) {
+            scanStatus = "Waiting for GE interface state";
+            return false;
+        }
+        UiSnapshot ui = uiSnapshot.get();
+        if (ui.geOfferScreen || ui.geSetupVisible) {
             geOverviewSinceMillis = 0;
             scanStatus = "Returning to Grand Exchange overview";
             Rs2GrandExchange.backToOverview();
             return false;
         }
-        if (Rs2GrandExchange.isOpen()) {
+        if (ui.geOpen) {
             if (geOverviewSinceMillis == 0) geOverviewSinceMillis = now;
             if (now - geOverviewSinceMillis < POST_GE_OPEN_SETTLE_MILLIS) {
                 scanStatus = "Grand Exchange opened; waiting for interface to settle";
@@ -672,38 +693,39 @@ public class SmartFlipperPlugin extends Plugin {
         geOverviewSinceMillis = 0;
         geSnapshotValid = false;
 
-        // A visible PIN prompt is a user action, not a failed clerk interaction.
-        // Do not repeatedly click the clerk while the player is entering the PIN.
-        Optional<Boolean> pinPrompt = Microbot.getClientThread()
-                .runOnClientThreadOptional(Rs2Bank::isBankPinWidgetVisible);
-        if (!pinPrompt.isPresent()) {
-            scanStatus = "Waiting for GE interface state";
-            return false;
-        }
-        if (pinPrompt.get()) {
-            scanStatus = "Bank PIN required to open Grand Exchange";
+        // The PIN helper is only called after the prompt is actually visible.
+        // It uses the active Microbot profile when one is configured; otherwise
+        // the overlay explains that manual PIN entry is required.
+        if (ui.bankPinVisible) {
+            boolean pinHandled = Rs2Bank.handleBankPin();
+            scanStatus = pinHandled
+                    ? "Bank PIN submitted; waiting for GE interface"
+                    : "Bank PIN required; enter it manually or configure the Microbot profile";
             return false;
         }
 
-        // Retry without an arbitrary attempt cap. The cooldown gives the previous
-        // asynchronous interface request time to settle before another interaction.
         if (now - lastOpenAttemptMillis < 10_000L) {
             scanStatus = "Waiting for GE interface confirmation";
             return false;
         }
         lastOpenAttemptMillis = now;
-        scanStatus = "Opening Grand Exchange";
-        boolean opened = Rs2GrandExchange.openExchange();
-        if (opened || Rs2GrandExchange.isOpen()) {
-            geOverviewSinceMillis = now;
-            scanStatus = "Grand Exchange opened; waiting for interface to settle";
+        if (Rs2Inventory.isItemSelected()) {
+            Microbot.getMouse().click();
+            scanStatus = "Clearing selected item before opening GE";
             return false;
         }
-        Optional<Boolean> pinAfterAttempt = Microbot.getClientThread()
-                .runOnClientThreadOptional(Rs2Bank::isBankPinWidgetVisible);
-        scanStatus = pinAfterAttempt.orElse(false)
-                ? "Bank PIN required to open Grand Exchange"
-                : "GE open not confirmed; market scan continues and opening will retry";
+
+        Rs2NpcModel clerk = Microbot.getRs2NpcCache().query()
+                .withName("Grand Exchange Clerk")
+                .nearestOnClientThread();
+        if (clerk == null) {
+            scanStatus = "Waiting for a nearby Grand Exchange Clerk";
+            return false;
+        }
+        boolean interacted = clerk.interact("exchange");
+        scanStatus = interacted
+                ? "GE clerk interacted; waiting for interface confirmation"
+                : "GE clerk interaction failed; opening will retry";
         return false;
     }
 
