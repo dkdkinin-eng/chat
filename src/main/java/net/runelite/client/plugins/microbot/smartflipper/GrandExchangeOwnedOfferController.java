@@ -214,12 +214,12 @@ final class GrandExchangeOwnedOfferController {
     }
 
     private Optional<Integer> inventoryGp() {
-        return Microbot.getClientThread().runOnClientThreadOptional(() -> Rs2Inventory.count(995));
+        return Microbot.getClientThread().runOnClientThreadOptional(() -> Rs2Inventory.itemQuantity(995));
     }
 
     private Optional<Long> inventoryQuantityIncludingNotes(int itemId) {
         return Microbot.getClientThread().runOnClientThreadOptional(() -> {
-            int unnotedCount = Rs2Inventory.count(itemId);
+            int unnotedCount = Rs2Inventory.itemQuantity(itemId);
             if (Microbot.getRs2ItemManager() == null) return null;
             net.runelite.api.ItemComposition composition =
                     Microbot.getRs2ItemManager().getItemComposition(itemId);
@@ -227,7 +227,7 @@ final class GrandExchangeOwnedOfferController {
             int linkedNoteId = composition.getLinkedNoteId();
             long total = unnotedCount;
             if (linkedNoteId > 0 && linkedNoteId != itemId) {
-                total += Rs2Inventory.count(linkedNoteId);
+                total += Rs2Inventory.itemQuantity(linkedNoteId);
             }
             return total;
         });
