@@ -5,6 +5,7 @@ import com.dkdkinin.smartflipper.market.OfferPlacementVerifier;
 import com.dkdkinin.smartflipper.market.OwnedOfferLedger;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.util.Global;
+import net.runelite.client.plugins.microbot.util.input.InputArbiter;
 import net.runelite.client.plugins.microbot.ScriptPauseController;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
@@ -228,6 +229,11 @@ final class GrandExchangeOfferSubmitter {
      * navigation helper and confirm the overview before returning control.
      */
     private PlacementResult recoverOfferScreen(String reason) {
+        if (Thread.currentThread().isInterrupted() || !ScriptPauseController.awaitResume()
+                || InputArbiter.isHuman()) {
+            return PlacementResult.failedAfterAction(reason
+                    + " Worker interrupted, paused, or human input detected; leaving the GE screen untouched.");
+        }
         if (Microbot.getClientThread() == null) {
             return PlacementResult.failedAfterAction(reason + " Client thread unavailable; GE screen needs manual inspection.");
         }
