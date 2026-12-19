@@ -376,6 +376,11 @@ final class FlipExecutionCoordinator {
                         position.currentSellPrice(), position.actualBuyCostPerItem(),
                         retryAdjustmentPercent, minimumNetProfitPerItem,
                         deployableGp, fastReference);
+                if (!possibleReduction.isPresent() && deployableGp > 0) {
+                    possibleReduction = SellPricingPolicy.nextPrice(position.itemName(),
+                            position.currentSellPrice(), position.actualBuyCostPerItem(),
+                            1.0d, minimumNetProfitPerItem, deployableGp, fastReference);
+                }
                 if (!possibleReduction.isPresent()) {
                     return SellMaintenanceResult.notDue();
                 }
@@ -450,6 +455,11 @@ final class FlipExecutionCoordinator {
                     position.currentSellPrice(), position.actualBuyCostPerItem(),
                     retryAdjustmentPercent, minimumNetProfitPerItem,
                     deployableGpAfterCollection, fastSellReference);
+            if (!reduced.isPresent() && deployableGpAfterCollection > 0) {
+                reduced = SellPricingPolicy.nextPrice(position.itemName(),
+                        position.currentSellPrice(), position.actualBuyCostPerItem(),
+                        1.0d, minimumNetProfitPerItem, deployableGpAfterCollection, fastSellReference);
+            }
             nextPrice = reduced.orElse(position.currentSellPrice());
         }
         if (nextPrice <= 0 || nextPrice > Integer.MAX_VALUE || remaining > Integer.MAX_VALUE) {
