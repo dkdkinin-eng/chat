@@ -41,7 +41,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
         description = "Automatically finds and manages guarded Grand Exchange trades.",
         tags = {"grand exchange", "flipping", "market", "prices"},
         authors = {"dkdkinin-eng"},
-        version = "0.1.1",
+        version = "0.2.0",
         minClientVersion = "2.6.74",
         isExternal = true
 )
@@ -147,7 +147,7 @@ public class SmartFlipperPlugin extends Plugin {
     @Override
     protected void startUp() {
         overlayManager.add(overlay);
-        priceClient = new WikiPriceClient("SmartFlipper/0.1.1 (github.com/dkdkinin-eng/chat)");
+        priceClient = new WikiPriceClient("SmartFlipper/0.2.0 (github.com/dkdkinin-eng/chat)");
         Path historyDirectory = Paths.get(System.getProperty("user.home"),
                 ".microbot", "smartflipper");
         recoveryFlagPath = historyDirectory.resolve("recovery-required.flag");
