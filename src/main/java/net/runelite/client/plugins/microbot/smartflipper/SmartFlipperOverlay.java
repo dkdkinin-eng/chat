@@ -28,8 +28,6 @@ public class SmartFlipperOverlay extends OverlayPanel {
 
     @Override
     public Dimension render(Graphics2D graphics) {
-        if (config == null || !config.showOverlay()) return null;
-
         panelComponent.getChildren().clear();
         panelComponent.setPreferredSize(new Dimension(225, 0));
         panelComponent.getChildren().add(TitleComponent.builder()
