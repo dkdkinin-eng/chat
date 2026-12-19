@@ -400,6 +400,7 @@ final class FlipExecutionCoordinator {
         }
 
         long remaining = position.remainingQuantity() - filledSinceLastCheck;
+        if (remaining == 0) return SellMaintenanceResult.completed("Sell fully collected; position closed.");
         long deployableGpAfterCollection = hasFundableBuyCandidate(
                 availableGp, currentBuyCandidates, minimumNetProfitPerItem) ? availableGp : 0L;
         int freeSlotsAfterCollection = countAvailableGeSlots();
@@ -420,7 +421,6 @@ final class FlipExecutionCoordinator {
                     filledSinceLastCheck, netGpSinceLastCheck);
             return SellMaintenanceResult.updated(held, "No sell slot is available; inventory held safely.");
         }
-        if (remaining == 0) return SellMaintenanceResult.completed("Sell fully collected; position closed.");
         Opportunity quote = freshSellOpportunity(position.itemName(), position.itemId());
         if (quote == null) {
             PendingSellPosition held = position.reoffer(-1, 0, System.currentTimeMillis(),
