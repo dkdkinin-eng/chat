@@ -10,8 +10,8 @@ class OpportunityCalculatorTest {
                 now - 10, now - 10, now);
         Opportunity result = OpportunityCalculator.calculate(
                 price, 8, 500, 60, 10, 1.0).orElseThrow();
-        assertEquals(7_800, result.estimatedNetProfitPerItem());
-        assertEquals(2_200, result.estimatedTax());
+        assertEquals(7_799, result.estimatedNetProfitPerItem());
+        assertEquals(2_199, result.estimatedTax());
     }
 
     @Test void rejectsStaleQuotes() {
@@ -23,6 +23,23 @@ class OpportunityCalculatorTest {
         long now = 1_800_000_000L;
         PriceSnapshot price = new PriceSnapshot(1, 100, 101, now, now, now);
         assertTrue(OpportunityCalculator.calculate(price, 100, 100, 60, 1, 0.0).isEmpty());
+    }
+
+    @Test void pricesOneGpTowardTheMarketOnBothSides() {
+        long now = 1_800_000_000L;
+        PriceSnapshot price = new PriceSnapshot(8778, 100, 110, now, now, now);
+        Opportunity result = OpportunityCalculator.calculate(
+                "Oak plank", price, 13_000, 500, 60, 10, 0.1).orElseThrow();
+        assertEquals(101L, result.estimatedBuyPrice());
+        assertEquals(109L, result.estimatedSellPrice());
+        assertEquals(6L, result.estimatedNetProfitPerItem());
+    }
+
+    @Test void rejectsPaperThinOneGpSpreadAfterCompetitivePricing() {
+        long now = 1_800_000_000L;
+        PriceSnapshot price = new PriceSnapshot(314, 2, 3, now, now, now);
+        assertTrue(OpportunityCalculator.calculate(
+                "Feather", price, 10_000, 500, 60, 10, 0.1).isEmpty());
     }
 
     @Test void rejectsLowVolume() {
@@ -52,7 +69,7 @@ class OpportunityCalculatorTest {
         Opportunity result = OpportunityCalculator.calculate(
                 "Bronze arrow", price, 100, 100, 60, 1, 0.1).orElseThrow();
         assertEquals(0L, result.estimatedTax());
-        assertEquals(50L, result.estimatedNetProfitPerItem());
+        assertEquals(48L, result.estimatedNetProfitPerItem());
     }
 
     @Test void rejectsFutureQuoteTimestamps() {
