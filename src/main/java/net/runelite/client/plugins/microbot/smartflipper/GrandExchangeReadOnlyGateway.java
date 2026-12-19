@@ -171,7 +171,7 @@ final class GrandExchangeReadOnlyGateway {
             this.transactedGp = transactedGp;
         }
 
-        private static SlotSnapshot empty(int slot) {
+        private static SlotSnapshot empty(int slot, boolean available) {
             return new SlotSnapshot(slot, false, 0, available, null, "EMPTY", false, 0, 0, 0, 0);
         }
 
