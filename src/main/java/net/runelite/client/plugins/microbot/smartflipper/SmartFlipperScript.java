@@ -1,6 +1,5 @@
 package net.runelite.client.plugins.microbot.smartflipper;
 
-import lombok.extern.slf4j.Slf4j;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.statemachine.StateMachineScript;
 import net.runelite.client.plugins.microbot.statemachine.Transition;
@@ -16,7 +15,6 @@ import java.util.concurrent.TimeUnit;
  * state-machine thread; neither may compete with the state machine for GE UI
  * ownership.
  */
-@Slf4j
 final class SmartFlipperScript extends StateMachineScript<SmartFlipperScript.State> {
     private static final long LOOP_DELAY_MILLIS = 600L;
     private SmartFlipperPlugin plugin;
@@ -277,7 +275,7 @@ final class SmartFlipperScript extends StateMachineScript<SmartFlipperScript.Sta
                 plugin.refreshSessionReadySnapshot();
                 step();
             } catch (Exception error) {
-                log.error("Smart Flipper state-machine tick failed", error);
+                Microbot.log("Smart Flipper state-machine tick failed: " + error.getMessage(), java.util.logging.Level.SEVERE, error);
                 plugin.recordWorkflowError("TICK", error);
             }
         }, 0, LOOP_DELAY_MILLIS, TimeUnit.MILLISECONDS);
