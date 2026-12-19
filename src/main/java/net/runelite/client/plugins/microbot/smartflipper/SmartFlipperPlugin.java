@@ -352,10 +352,15 @@ public class SmartFlipperPlugin extends Plugin {
                 .count();
         foreignOfferCount = foreign;
         mismatchedOfferCount = mismatched;
+        Optional<String> nativeAvailableSlots = Microbot.getClientThread()
+                .runOnClientThreadOptional(() ->
+                        java.util.Arrays.toString(Rs2GrandExchange.getAvailableSlots()));
         geSnapshotValid = true;
         geSlotStatus = gateway.getLastSnapshotDiagnostic() + " | "
                 + occupied + " occupied, " + (8 - occupied) + " free"
-                + "; owned " + owned + ", foreign " + foreign + ", mismatch " + mismatched;
+                + "; owned " + owned + ", foreign " + foreign + ", mismatch " + mismatched
+                + " | Microbot available: "
+                + nativeAvailableSlots.orElse("unavailable");
         log.info("Smart Flipper GE slot audit: {}", geSlotStatus);
     }
 
