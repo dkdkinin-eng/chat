@@ -69,11 +69,20 @@ final class GrandExchangeReadOnlyGateway {
             return null;
         }
 
+        java.util.Set<Integer> nativeAvailable = new java.util.HashSet<>();
+        net.runelite.client.plugins.microbot.util.grandexchange.GrandExchangeSlots[] availableSlots =
+                net.runelite.client.plugins.microbot.util.grandexchange.Rs2GrandExchange.getAvailableSlots();
+        if (availableSlots != null) {
+            for (net.runelite.client.plugins.microbot.util.grandexchange.GrandExchangeSlots available : availableSlots) {
+                if (available != null) nativeAvailable.add(available.ordinal());
+            }
+        }
+
         List<SlotSnapshot> result = new ArrayList<>(SLOT_COUNT);
         for (int slot = 0; slot < SLOT_COUNT; slot++) {
             GrandExchangeOffer offer = offers[slot];
             if (offer == null) {
-                result.add(SlotSnapshot.empty(slot));
+                result.add(SlotSnapshot.empty(slot, nativeAvailable.contains(slot)));
                 continue;
             }
 
@@ -120,7 +129,7 @@ final class GrandExchangeReadOnlyGateway {
             String itemName = Microbot.getRs2ItemManager() == null ? null
                     : Optional.ofNullable(Microbot.getRs2ItemManager().getItemComposition(itemId))
                             .map(net.runelite.api.ItemComposition::getName).orElse(null);
-            result.add(new SlotSnapshot(slot, true, itemId, itemName, stateName, selling,
+            result.add(new SlotSnapshot(slot, true, itemId, false, itemName, stateName, selling,
                     filled, total, price, spent));
         }
         StringBuilder summary = new StringBuilder("8 slots: ");
@@ -137,6 +146,7 @@ final class GrandExchangeReadOnlyGateway {
         private final int slot;
         private final boolean occupied;
         private final int itemId;
+        private final boolean available;
         private final String itemName;
         private final String state;
         private final boolean selling;
@@ -145,12 +155,13 @@ final class GrandExchangeReadOnlyGateway {
         private final long limitPrice;
         private final long transactedGp;
 
-        private SlotSnapshot(int slot, boolean occupied, int itemId, String itemName, String state,
-                             boolean selling, int filledQuantity, int totalQuantity,
-                             long limitPrice, long transactedGp) {
+        private SlotSnapshot(int slot, boolean occupied, int itemId, boolean available,
+                             String itemName, String state, boolean selling,
+                             int filledQuantity, int totalQuantity, long limitPrice, long transactedGp) {
             this.slot = slot;
             this.occupied = occupied;
             this.itemId = itemId;
+            this.available = available;
             this.itemName = itemName;
             this.state = state;
             this.selling = selling;
@@ -161,12 +172,13 @@ final class GrandExchangeReadOnlyGateway {
         }
 
         private static SlotSnapshot empty(int slot) {
-            return new SlotSnapshot(slot, false, 0, null, "EMPTY", false, 0, 0, 0, 0);
+            return new SlotSnapshot(slot, false, 0, available, null, "EMPTY", false, 0, 0, 0, 0);
         }
 
         int getSlot() { return slot; }
         boolean isOccupied() { return occupied; }
         int getItemId() { return itemId; }
+        boolean isAvailable() { return available; }
         String getItemName() { return itemName; }
         String getState() { return state; }
         boolean isSelling() { return selling; }
