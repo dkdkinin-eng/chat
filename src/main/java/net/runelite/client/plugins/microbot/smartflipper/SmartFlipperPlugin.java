@@ -91,6 +91,7 @@ public class SmartFlipperPlugin extends Plugin {
     private volatile boolean geReadyForWorkflow;
     private volatile long lastGeAuditEpochMillis;
     private volatile long lastProcessedScanEpochMillis;
+    private volatile long marketScanTaskGeneration = -1L;
     private volatile long workflowErrorAtMillis;
     private final AtomicBoolean executionInProgress = new AtomicBoolean(false);
     private volatile long executionWorkerGeneration = -1L;
@@ -377,6 +378,7 @@ public class SmartFlipperPlugin extends Plugin {
         final long budget = scanBudget;
         final boolean membersWorld = membersWorldSnapshot.get();
         final long scanSessionGeneration = sessionGeneration;
+        marketScanTaskGeneration = scanSessionGeneration;
         marketScanCompleted = false;
         if (!marketScanInProgress.compareAndSet(false, true)) {
             marketScanCompleted = false;
@@ -422,13 +424,17 @@ public class SmartFlipperPlugin extends Plugin {
                     scanStatus = "Market data unavailable: " + failure.getMessage();
                     log.warn("Smart Flipper market scan failed: {}", failure.getMessage());
                 } finally {
-                    marketScanCompleted = true;
-                    marketScanInProgress.set(false);
+                    if (marketScanTaskGeneration == scanSessionGeneration) {
+                        marketScanCompleted = true;
+                        marketScanInProgress.set(false);
+                        marketScanTaskGeneration = -1L;
+                    }
                 }
             });
         } catch (RuntimeException rejected) {
             marketScanCompleted = true;
             marketScanInProgress.set(false);
+            marketScanTaskGeneration = -1L;
             scanStatus = "Could not queue market scan: " + rejected.getMessage();
             log.error("Smart Flipper could not queue market scan", rejected);
         }
