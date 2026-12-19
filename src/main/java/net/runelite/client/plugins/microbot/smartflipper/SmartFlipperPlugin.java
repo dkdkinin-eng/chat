@@ -463,6 +463,7 @@ public class SmartFlipperPlugin extends Plugin {
     }
 
     private void executePlan(FlipPlanBuilder.Plan selectedPlan, long budget) {
+        FlipExecutionCoordinator coordinator = executionCoordinator;
         ExecutionHistoryWriter executionHistory = executionHistoryWriter;
         try {
             if (inProgressFlagPath == null) {
@@ -515,7 +516,6 @@ public class SmartFlipperPlugin extends Plugin {
         } catch (RuntimeException failure) {
             pauseExecution("Unexpected execution error: " + failure.getMessage());
             log.error("Smart Flipper stopped live trading after an unexpected error", failure);
-        }
         } finally {
             executionInProgress.set(false);
         }
