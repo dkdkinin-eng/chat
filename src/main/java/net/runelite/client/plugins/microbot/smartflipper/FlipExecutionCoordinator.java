@@ -324,7 +324,8 @@ final class FlipExecutionCoordinator {
     }
 
     SellMaintenanceResult maintainPendingSell(PendingSellPosition position,
-                                               long minimumNetProfitPerItem) {
+                                               long minimumNetProfitPerItem,
+                                               List<Opportunity> currentBuyCandidates) {
         if (position == null || minimumNetProfitPerItem < 0) {
             return SellMaintenanceResult.recovery("Invalid pending sell position.");
         }
@@ -359,10 +360,12 @@ final class FlipExecutionCoordinator {
                     return SellMaintenanceResult.waiting("No fresh sell quote; leaving the resting offer untouched.");
                 }
                 long fastReference = Math.max(1L, currentQuote.estimatedBuyPrice() - 1L);
+                long deployableGp = hasFundableBuyCandidate(currentGp.get(),
+                        currentBuyCandidates, minimumNetProfitPerItem) ? currentGp.get() : 0L;
                 OptionalLong possibleReduction = SellPricingPolicy.nextPrice(position.itemName(),
                         position.currentSellPrice(), position.actualBuyCostPerItem(),
                         retryAdjustmentPercent, minimumNetProfitPerItem,
-                        currentGp.get(), fastReference);
+                        deployableGp, fastReference);
                 if (!possibleReduction.isPresent()) {
                     return SellMaintenanceResult.notDue();
                 }
@@ -387,6 +390,8 @@ final class FlipExecutionCoordinator {
         }
 
         long remaining = position.remainingQuantity() - filledSinceLastCheck;
+        long deployableGpAfterCollection = hasFundableBuyCandidate(
+                availableGp, currentBuyCandidates, minimumNetProfitPerItem) ? availableGp : 0L;
         if (remaining == 0) return SellMaintenanceResult.completed("Sell fully collected; position closed.");
         Opportunity quote = freshSellOpportunity(position.itemName(), position.itemId());
         if (quote == null) {
@@ -398,13 +403,13 @@ final class FlipExecutionCoordinator {
 
         long nextPrice;
         if (position.currentSellPrice() <= 0) {
-            if (availableGp <= 0) {
+            if (deployableGpAfterCollection <= 0) {
                 nextPrice = Math.max(1L, quote.estimatedBuyPrice() - 1L);
             } else {
                 nextPrice = SellPricingPolicy.initialMidpoint(
                         quote.estimatedBuyPrice(), quote.estimatedSellPrice());
             }
-            if (availableGp > 0 && !safeSellPrice(position.itemName(), nextPrice,
+            if (deployableGpAfterCollection > 0 && !safeSellPrice(position.itemName(), nextPrice,
                     position.actualBuyCostPerItem(), minimumNetProfitPerItem)) {
                 PendingSellPosition held = position.reoffer(-1, 0, System.currentTimeMillis(),
                         filledSinceLastCheck, netGpSinceLastCheck);
@@ -416,7 +421,7 @@ final class FlipExecutionCoordinator {
             OptionalLong reduced = SellPricingPolicy.nextPrice(position.itemName(),
                     position.currentSellPrice(), position.actualBuyCostPerItem(),
                     retryAdjustmentPercent, minimumNetProfitPerItem,
-                    availableGp, fastSellReference);
+                    deployableGpAfterCollection, fastSellReference);
             nextPrice = reduced.orElse(position.currentSellPrice());
         }
         if (nextPrice <= 0 || nextPrice > Integer.MAX_VALUE || remaining > Integer.MAX_VALUE) {
@@ -444,6 +449,17 @@ final class FlipExecutionCoordinator {
         if (updated == null) return SellMaintenanceResult.completed("Sell position fully reconciled.");
         return SellMaintenanceResult.updated(updated,
                 "Sell repriced to " + nextPrice + " GP; remaining items are resting in the GE.");
+    }
+
+    private boolean hasFundableBuyCandidate(long availableGp,
+                                              List<Opportunity> candidates,
+                                              long minimumNetProfitPerItem) {
+        if (availableGp <= 0 || candidates == null || candidates.isEmpty()) return false;
+        for (Opportunity candidate : candidates) {
+            if (candidate != null && FlipPlanBuilder.build(
+                    candidate, availableGp, minimumNetProfitPerItem).isPresent()) return true;
+        }
+        return false;
     }
 
     private Opportunity freshOpportunity(int itemId) {
