@@ -30,6 +30,12 @@ class SellPricingPolicyTest {
     }
 
     @Test
+    void doesNotPretendToReduceBelowOneGp() {
+        assertTrue(SellPricingPolicy.nextPrice(
+                "Feather", 1, 1, 2.0d, 1, 0, 1).isEmpty());
+    }
+
+    @Test
     void rejectsAdjustmentsOutsideOneToFivePercent() {
         assertTrue(SellPricingPolicy.nextPrice(
                 "Feather", 100, 90, 0.5d, 1, 50, 80).isEmpty());
