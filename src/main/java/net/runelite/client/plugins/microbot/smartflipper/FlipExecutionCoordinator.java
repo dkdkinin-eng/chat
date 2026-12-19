@@ -271,16 +271,6 @@ final class FlipExecutionCoordinator {
         }
         long actualBuyCostPerItem = buyAccounting.averageUnitCostRoundedUp();
 
-        int freeSlotsAfterBuy = countAvailableGeSlots();
-        if (buyCollection.getGpBalanceAfter() > 0 && freeSlotsAfterBuy <= 1) {
-            PendingSellPosition held = new PendingSellPosition(-1, initial.itemId(),
-                    initial.itemName(), buyCollection.getFilledQuantity(),
-                    buyCollection.getFilledQuantity(), buyCollection.getTransactedGp(),
-                    actualBuyCostPerItem, 0, System.currentTimeMillis(), 0, 0);
-            return ExecutionResult.pending(held,
-                    "One GE slot is being kept free for the next buy; this item is safely held for a sell slot.");
-        }
-
         Opportunity freshSellQuote = freshSellOpportunity(initial.itemName(), initial.itemId());
         if (freshSellQuote == null) {
             PendingSellPosition held = new PendingSellPosition(-1, initial.itemId(),
@@ -413,15 +403,6 @@ final class FlipExecutionCoordinator {
             return position.slot() >= 0
                     ? SellMaintenanceResult.recovery("Sell was collected but the follow-up GE snapshot failed; inspect inventory and slots.")
                     : SellMaintenanceResult.waiting("Waiting for a fresh GE slot snapshot.");
-        }
-        if (deployableGpAfterCollection > 0 && freeSlotsAfterCollection <= 1) {
-            if (position.slot() < 0) {
-                return SellMaintenanceResult.waiting("Keeping the last GE slot free for a new buy; sell inventory remains held.");
-            }
-            PendingSellPosition held = position.reoffer(-1, 0, System.currentTimeMillis(),
-                    filledSinceLastCheck, netGpSinceLastCheck);
-            return SellMaintenanceResult.updated(held,
-                    "Keeping one GE slot free for buying; remaining sell inventory is held safely.");
         }
         if (freeSlotsAfterCollection <= 0) {
             PendingSellPosition held = position.reoffer(-1, 0, System.currentTimeMillis(),
