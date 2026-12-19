@@ -26,6 +26,18 @@ class FlipPlanBuilderTest {
     }
 
     @Test
+    void buildsAStarterOrderFromA25GpInventoryBalance() {
+        Opportunity starterItem = new Opportunity(314, "Feather", 1, 3, 0,
+                2, 200.0, 100, 500, 5);
+
+        FlipPlanBuilder.Plan plan = FlipPlanBuilder.build(starterItem, 25, 1).orElseThrow();
+
+        assertEquals(21, plan.quantity());
+        assertEquals(21, plan.maximumSpend());
+        assertEquals(42, plan.estimatedTotalNetProfit());
+    }
+
+    @Test
     void rejectsOpportunityBelowMinimumProfit() {
         assertFalse(FlipPlanBuilder.build(
                 opportunity(100, 120, 2, 18, 10), 10_000, 19).isPresent());
