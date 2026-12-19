@@ -523,6 +523,38 @@ public class SmartFlipperPlugin extends Plugin {
      * Bank access is disabled during an active trade and withdrawals are
      * limited by the selected capital mode's per-trade budget.
      */
+    /**
+     * Return from GE details or setup and verify the live postcondition.
+     * Microbot 2.6.74's isOfferScreenOpen() does not include the setup widget,
+     * so the explicit setup visibility check is required for compatibility.
+     */
+    private boolean restoreGeOverview(UiSnapshot before, String statusPrefix) {
+        if (before == null) {
+            scanStatus = statusPrefix + "; no pre-action interface snapshot";
+            return false;
+        }
+        if (!before.geOfferScreen && !before.geSetupVisible) {
+            return before.geOpen;
+        }
+
+        Rs2GrandExchange.backToOverview();
+        Optional<UiSnapshot> after = readUiSnapshot();
+        if (!after.isPresent()) {
+            scanStatus = statusPrefix + "; waiting for a fresh interface snapshot";
+            return false;
+        }
+        UiSnapshot current = after.get();
+        if (current.geOpen && !current.geOfferScreen && !current.geSetupVisible) {
+            geOverviewSinceMillis = System.currentTimeMillis();
+            scanStatus = statusPrefix + "; GE overview confirmed";
+            return true;
+        }
+        scanStatus = current.geOfferScreen || current.geSetupVisible
+                ? statusPrefix + "; GE setup/details screen still visible"
+                : statusPrefix + "; GE interface closed; waiting to reopen";
+        return false;
+    }
+
     private Optional<UiSnapshot> readUiSnapshot() {
         if (Microbot.getClientThread() == null) return Optional.empty();
         return Microbot.getClientThread().runOnClientThreadOptional(() -> {
@@ -738,10 +770,9 @@ public class SmartFlipperPlugin extends Plugin {
         }
         UiSnapshot ui = uiSnapshot.get();
 
-        // Leave any GE detail page before travelling to the bank.
+        // Leave any GE detail/setup page before travelling to the bank.
         if (ui.geOfferScreen || ui.geSetupVisible) {
-            Rs2GrandExchange.backToOverview();
-            scanStatus = "Returning to GE overview before bank access";
+            restoreGeOverview(ui, "Returning to GE overview before bank access");
             return false;
         }
         if (ui.geOpen) {
@@ -1006,22 +1037,7 @@ public class SmartFlipperPlugin extends Plugin {
         }
         if (ui.geOfferScreen || ui.geSetupVisible) {
             geOverviewSinceMillis = 0;
-            scanStatus = "Returning to Grand Exchange overview";
-            Rs2GrandExchange.backToOverview();
-
-            // backToOverview() is a void helper and its internal wait can time
-            // out. Re-read the live interface instead of assuming the click worked.
-            Optional<UiSnapshot> afterBack = readUiSnapshot();
-            if (!afterBack.isPresent()) {
-                scanStatus = "GE overview return attempted; waiting for a fresh interface snapshot";
-            } else if (afterBack.get().geOfferScreen || afterBack.get().geSetupVisible) {
-                scanStatus = "GE is still on the offer setup screen; overview return not confirmed";
-            } else if (afterBack.get().geOpen) {
-                geOverviewSinceMillis = now;
-                scanStatus = "GE overview restored; confirming interface";
-            } else {
-                scanStatus = "Offer screen closed the GE interface; reopening the exchange";
-            }
+            restoreGeOverview(ui, "Returning to Grand Exchange overview");
             return false;
         }
         if (ui.geOpen) {
@@ -1598,8 +1614,7 @@ public class SmartFlipperPlugin extends Plugin {
             return false;
         }
         if (ui.get().geOfferScreen || ui.get().geSetupVisible) {
-            Rs2GrandExchange.backToOverview();
-            scanStatus = "Recovery returning to GE overview";
+            restoreGeOverview(ui.get(), "Recovery returning to GE overview");
             return false;
         }
         if (geGateway == null || !geGateway.snapshot().isPresent()) {
