@@ -1124,6 +1124,12 @@ public class SmartFlipperPlugin extends Plugin {
     }
 
     private void maintainPendingSell(PendingSellPosition position, long workerGeneration) {
+        final PendingSellBook workerBook = pendingSellBook;
+        final PendingSellStore workerStore = pendingSellStore;
+        final GrandExchangeReadOnlyGateway workerGateway = geGateway;
+        final FlipExecutionCoordinator workerCoordinator = executionCoordinator;
+        final List<Opportunity> workerOpportunities = opportunities;
+        final long workerLastScanMillis = lastMarketScanEpochMillis;
         boolean markerCreated = false;
         try {
             if (Thread.currentThread().isInterrupted() || workerGeneration != sessionGeneration) {
@@ -1142,22 +1148,21 @@ public class SmartFlipperPlugin extends Plugin {
                     StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
                     StandardOpenOption.WRITE);
             markerCreated = true;
-            FlipExecutionCoordinator coordinator = executionCoordinator;
-            if (coordinator == null) {
+            FlipExecutionCoordinator coordinator = workerCoordinator;
+            if (coordinator == null || workerBook == null || workerStore == null) {
                 pauseExecution("Sell maintenance coordinator is unavailable.");
                 return;
             }
             List<Opportunity> buyCandidates = null;
-            long freeSlots = geGateway == null ? 0L : geGateway.getLastSnapshot().stream()
+            long freeSlots = workerGateway == null ? 0L : workerGateway.getLastSnapshot().stream()
                     .filter(slot -> !slot.isOccupied() && slot.isAvailable()).count();
             boolean noCapacityForAnotherBuy = freeSlots == 0;
-            long marketScanAge = System.currentTimeMillis() - lastMarketScanEpochMillis;
+            long marketScanAge = System.currentTimeMillis() - workerLastScanMillis;
             if (noCapacityForAnotherBuy) {
                 buyCandidates = List.of();
-            } else if (lastMarketScanEpochMillis > 0 && marketScanAge <= 60_000L) {
-                buyCandidates = opportunities.stream()
-                        .filter(candidate -> pendingSellBook == null
-                                || !pendingSellBook.containsItem(candidate.itemId()))
+            } else if (workerLastScanMillis > 0 && marketScanAge <= 60_000L) {
+                buyCandidates = workerOpportunities.stream()
+                        .filter(candidate -> !workerBook.containsItem(candidate.itemId()))
                         .collect(java.util.stream.Collectors.toList());
             }
             FlipExecutionCoordinator.SellMaintenanceResult result =
@@ -1165,25 +1170,29 @@ public class SmartFlipperPlugin extends Plugin {
             switch (result.getStatus()) {
                 case UPDATED:
                     if (result.getPosition() == null
-                            || !pendingSellBook.replace(position.itemId(), result.getPosition())) {
+                            || !workerBook.replace(position.itemId(), result.getPosition())) {
                         pauseExecution("Could not reconcile the updated pending sell position.");
                         return;
                     }
-                    pendingSellStore.save(pendingSellBook.snapshot());
-                    pendingSellRetryAfterMillis.remove(position.itemId());
-                    scanStatus = result.getMessage();
+                    workerStore.save(workerBook.snapshot());
+                    if (workerGeneration == sessionGeneration) {
+                        pendingSellRetryAfterMillis.remove(position.itemId());
+                        scanStatus = result.getMessage();
+                    }
                     break;
                 case COMPLETED:
-                    pendingSellBook.removeByItemId(position.itemId());
+                    workerBook.removeByItemId(position.itemId());
                     pendingSellStore.save(pendingSellBook.snapshot());
                     pendingSellRetryAfterMillis.remove(position.itemId());
                     scanStatus = result.getMessage();
                     break;
                 case NOT_DUE:
                 case WAITING:
-                    pendingSellRetryAfterMillis.put(position.itemId(),
-                            System.currentTimeMillis() + 30_000L);
-                    scanStatus = result.getMessage();
+                    if (workerGeneration == sessionGeneration) {
+                        pendingSellRetryAfterMillis.put(position.itemId(),
+                                System.currentTimeMillis() + 30_000L);
+                        scanStatus = result.getMessage();
+                    }
                     break;
                 case RECOVERY_REQUIRED:
                     pauseExecution(result.getMessage());
@@ -1192,7 +1201,9 @@ public class SmartFlipperPlugin extends Plugin {
                     pauseExecution("Unknown pending sell maintenance result.");
                     break;
             }
-            if (markerCreated && !executionPaused) {
+            if (workerGeneration != sessionGeneration) {
+                pauseExecution("Pending-sell maintenance finished after a session change; inspect the GE before resuming.");
+            } else if (markerCreated && !executionPaused) {
                 Files.deleteIfExists(inProgressFlagPath);
                 markerCreated = false;
             }
