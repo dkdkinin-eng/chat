@@ -1132,6 +1132,14 @@ public class SmartFlipperPlugin extends Plugin {
         return diagnostic;
     }
 
+    String getPendingSellStatus() {
+        PendingSellBook book = pendingSellBook;
+        if (book == null || book.size() == 0) return "0 resting / 0 held";
+        long resting = book.snapshot().stream().filter(position -> position.slot() >= 0).count();
+        long held = book.size() - resting;
+        return resting + " resting / " + held + " held";
+    }
+
     long getCurrentInventoryGp() {
         return currentInventoryGp;
     }
