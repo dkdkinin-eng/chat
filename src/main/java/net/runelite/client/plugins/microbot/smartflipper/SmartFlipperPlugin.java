@@ -785,8 +785,12 @@ public class SmartFlipperPlugin extends Plugin {
             return false;
         }
         lastAutomaticRecoveryAttemptMillis = now;
-        if (!Microbot.isLoggedIn() || !Rs2GrandExchange.isOpen()) {
-            scanStatus = "Recovery waiting for login and GE overview";
+        if (!Microbot.isLoggedIn()) {
+            scanStatus = "Recovery waiting for login";
+            return false;
+        }
+        if (!ensureGrandExchangeOpen()) {
+            scanStatus = "Recovery waiting for GE overview: " + scanStatus;
             return false;
         }
         if (Rs2GrandExchange.isOfferScreenOpen()
