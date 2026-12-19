@@ -4,6 +4,7 @@ import com.dkdkinin.smartflipper.market.OfferOwnershipReconciler;
 import com.dkdkinin.smartflipper.market.OfferPlacementVerifier;
 import com.dkdkinin.smartflipper.market.OwnedOfferLedger;
 import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.ScriptPauseController;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.plugins.microbot.util.widget.Rs2Widget;
@@ -46,15 +47,17 @@ final class GrandExchangeOfferSubmitter {
      * The submitter owns slot selection and placement as one operation. The
      * confirmed slot is returned to the coordinator after post-submit verification.
      */
-    synchronized PlacementResult placeBuy(String itemName, int itemId,
+    PlacementResult placeBuy(String itemName, int itemId,
                                            int quantity, int price) {
+        if (!ScriptPauseController.awaitResume()) return PlacementResult.failed("Paused before buy offer placement.");
         synchronized (ownedOfferLedger) {
             return place(itemName, itemId, OwnedOfferLedger.Side.BUY, -1, quantity, price);
         }
     }
 
-    synchronized PlacementResult placeSell(String itemName, int itemId,
+    PlacementResult placeSell(String itemName, int itemId,
                                             int quantity, int price) {
+        if (!ScriptPauseController.awaitResume()) return PlacementResult.failed("Paused before sell offer placement.");
         synchronized (ownedOfferLedger) {
             return place(itemName, itemId, OwnedOfferLedger.Side.SELL, -1, quantity, price);
         }
