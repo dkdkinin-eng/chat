@@ -404,10 +404,7 @@ public class SmartFlipperPlugin extends Plugin {
                             && !executionInProgress.get()) scanStatus = status;
                             });
                     List<Opportunity> found = scanner.scan(budget, null, membersWorld);
-                    if (scanSessionGeneration != sessionGeneration || !sessionReady) {
-                        scanStatus = "Discarded market results from an expired game session";
-                        return;
-                    }
+                    if (scanSessionGeneration != sessionGeneration || !sessionReady) return;
                     opportunities = found;
                     lastScanEpochMillis = System.currentTimeMillis();
                     if (scanHistoryWriter != null) {
