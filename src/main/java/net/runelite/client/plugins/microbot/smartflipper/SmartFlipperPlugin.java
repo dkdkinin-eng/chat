@@ -11,6 +11,7 @@ import com.dkdkinin.smartflipper.market.MarketScanner;
 import com.dkdkinin.smartflipper.market.Opportunity;
 import com.dkdkinin.smartflipper.market.WikiPriceClient;
 import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.ScriptPauseController;
 import net.runelite.client.plugins.microbot.util.bank.Rs2Bank;
 import net.runelite.client.plugins.microbot.util.bank.enums.BankLocation;
 import net.runelite.client.plugins.microbot.util.grandexchange.Rs2GrandExchange;
@@ -34,7 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 @PluginDescriptor(
         name = "Smart Flipper",
-        description = "Ranks OSRS Grand Exchange opportunities and can place guarded live trades.",
+        description = "Automatically finds and manages guarded Grand Exchange trades.",
         tags = {"grand exchange", "flipping", "market", "prices"},
         authors = {"dkdkinin-eng"},
         version = "0.1.0",
@@ -161,6 +162,12 @@ public class SmartFlipperPlugin extends Plugin {
     }
 
     private void scanSafely() {
+        // This plugin owns custom scheduled executors rather than Microbot's
+        // Script loop, so it must explicitly honor the client's global pause.
+        if (ScriptPauseController.isPaused()) {
+            scanStatus = "Paused by client; waiting to resume";
+            return;
+        }
         if (config == null) {
             opportunities = List.of();
             scanStatus = "Scanner paused in settings";
