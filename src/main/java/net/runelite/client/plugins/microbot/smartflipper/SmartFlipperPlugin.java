@@ -78,8 +78,8 @@ public class SmartFlipperPlugin extends Plugin {
     @Inject
     private SmartFlipperOverlay overlay;
 
-    private ExecutorService scannerExecutor;
-    private ExecutorService executionExecutor;
+    private volatile ExecutorService scannerExecutor;
+    private volatile ExecutorService executionExecutor;
     private volatile ExecutorService navigationExecutor;
     private final AtomicBoolean navigationInProgress = new AtomicBoolean(false);
     private volatile String navigationTarget = "";
@@ -106,17 +106,17 @@ public class SmartFlipperPlugin extends Plugin {
             new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<Integer, Long> pendingSellRetryAfterMillis =
             new java.util.concurrent.ConcurrentHashMap<>();
-    private WikiPriceClient priceClient;
-    private ScanHistoryWriter historyWriter;
-    private ExecutionHistoryWriter executionHistoryWriter;
-    private GrandExchangeReadOnlyGateway geGateway;
-    private GrandExchangeOfferSubmitter offerSubmitter;
-    private GrandExchangeOwnedOfferController offerController;
-    private FlipExecutionCoordinator executionCoordinator;
-    private com.dkdkinin.smartflipper.market.OwnedOfferLedger ownedOfferLedger;
-    private com.dkdkinin.smartflipper.market.OfferOwnershipReconciler ownershipReconciler;
-    private PendingSellBook pendingSellBook;
-    private PendingSellStore pendingSellStore;
+    private volatile WikiPriceClient priceClient;
+    private volatile ScanHistoryWriter historyWriter;
+    private volatile ExecutionHistoryWriter executionHistoryWriter;
+    private volatile GrandExchangeReadOnlyGateway geGateway;
+    private volatile GrandExchangeOfferSubmitter offerSubmitter;
+    private volatile GrandExchangeOwnedOfferController offerController;
+    private volatile FlipExecutionCoordinator executionCoordinator;
+    private volatile com.dkdkinin.smartflipper.market.OwnedOfferLedger ownedOfferLedger;
+    private volatile com.dkdkinin.smartflipper.market.OfferOwnershipReconciler ownershipReconciler;
+    private volatile PendingSellBook pendingSellBook;
+    private volatile PendingSellStore pendingSellStore;
     private volatile String geSlotStatus = "Not checked";
     private volatile long currentInventoryGp;
     private volatile List<Opportunity> opportunities = List.of();
@@ -144,9 +144,9 @@ public class SmartFlipperPlugin extends Plugin {
     private volatile long foreignOfferCount;
     private volatile long mismatchedOfferCount;
     private volatile long lastAutomaticRecoveryAttemptMillis;
-    private Path recoveryFlagPath;
-    private Path inProgressFlagPath;
-    private Path bankWithdrawalFlagPath;
+    private volatile Path recoveryFlagPath;
+    private volatile Path inProgressFlagPath;
+    private volatile Path bankWithdrawalFlagPath;
 
     @Provides
     SmartFlipperConfig provideConfig(ConfigManager configManager) {
