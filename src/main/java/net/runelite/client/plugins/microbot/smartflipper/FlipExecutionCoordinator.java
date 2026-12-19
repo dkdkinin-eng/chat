@@ -410,7 +410,9 @@ final class FlipExecutionCoordinator {
                 availableGp, currentBuyCandidates, minimumNetProfitPerItem) ? availableGp : 0L;
         int freeSlotsAfterCollection = countAvailableGeSlots();
         if (freeSlotsAfterCollection < 0) {
-            return SellMaintenanceResult.waiting("Waiting for a fresh GE slot snapshot.");
+            return position.slot() >= 0
+                    ? SellMaintenanceResult.recovery("Sell was collected but the follow-up GE snapshot failed; inspect inventory and slots.")
+                    : SellMaintenanceResult.waiting("Waiting for a fresh GE slot snapshot.");
         }
         if (deployableGpAfterCollection > 0 && freeSlotsAfterCollection <= 1) {
             if (position.slot() < 0) {
@@ -468,7 +470,9 @@ final class FlipExecutionCoordinator {
             return SellMaintenanceResult.updated(held, "Sell price or quantity is outside supported range; inventory held safely.");
         }
         if (!awaitResumeOrStop()) {
-            return SellMaintenanceResult.waiting("Paused before repricing; collected inventory remains held.");
+            return position.slot() >= 0
+                    ? SellMaintenanceResult.recovery("Shutdown interrupted sell repricing after collection; inspect held inventory.")
+                    : SellMaintenanceResult.waiting("Paused before placing a held inventory sell.");
         }
         GrandExchangeOfferSubmitter.PlacementResult placement = submitter.placeSell(
                 position.itemName(), position.itemId(), (int) remaining, (int) nextPrice);
