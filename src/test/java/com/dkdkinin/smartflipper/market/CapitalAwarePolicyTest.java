@@ -24,12 +24,21 @@ class CapitalAwarePolicyTest {
     }
 
     @Test
+    void starterBankrollUsesAllAvailableGp() {
+        CapitalAwarePolicy.Plan plan = CapitalAwarePolicy.plan(4_500, 100, 100);
+        assertEquals(100, plan.allocationPercent());
+        assertEquals(45, plan.quantity());
+        assertEquals(4_500, plan.maximumSpend());
+    }
+
+    @Test
     void cannotCommitMoreThanBudgetOrBuyLimit() {
-        CapitalAwarePolicy.Plan plan = CapitalAwarePolicy.plan(5_000, 30, 50);
+        CapitalAwarePolicy.Plan plan = CapitalAwarePolicy.plan(5_000, 30, 500);
         assertEquals(2, plan.maxConcurrentOffers());
         assertEquals(7, plan.offerWaitSeconds());
-        assertEquals(50, plan.quantity());
-        assertEquals(1_500, plan.maximumSpend());
+        assertEquals(100, plan.allocationPercent());
+        assertEquals(166, plan.quantity());
+        assertEquals(4_980, plan.maximumSpend());
     }
 
     @Test
@@ -37,9 +46,9 @@ class CapitalAwarePolicyTest {
         CapitalAwarePolicy.Plan plan = CapitalAwarePolicy.plan(1_000_000, 1_000, 500);
         assertEquals(6, plan.offerWaitSeconds());
         assertEquals(5, plan.maxConcurrentOffers());
-        assertEquals(35, plan.allocationPercent());
-        assertEquals(350, plan.quantity());
-        assertEquals(350_000, plan.maximumSpend());
+        assertEquals(100, plan.allocationPercent());
+        assertEquals(500, plan.quantity());
+        assertEquals(500_000, plan.maximumSpend());
     }
 
     @Test
