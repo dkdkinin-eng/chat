@@ -23,7 +23,7 @@ public final class SellPricingPolicy {
                                          long minimumNetProfitPerItem,
                                          long availableGp,
                                          long fastSellReference) {
-        if (currentPrice <= 0 || actualBuyCostPerItem < 0
+        if (currentPrice <= 1 || actualBuyCostPerItem < 0
                 || minimumNetProfitPerItem < 0 || !Double.isFinite(adjustmentPercent)
                 || adjustmentPercent < 1.0d || adjustmentPercent > 5.0d
                 || fastSellReference <= 0) {
