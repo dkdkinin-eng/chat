@@ -1,67 +1,91 @@
-# Smart Flipper execution safety and integration notes
+# Smart Flipper execution safety and Microbot integration
 
-This document describes the current automated executor and the checks required before each release. Build success is not proof of in-game execution correctness.
+This is the release checklist for the automated Grand Exchange workflow. A successful build proves compilation and tests only; it does not prove in-game execution.
 
 ## Microbot 2.6.74 development-guidance cross-check
 
-The plugin is compiled against the exact 2.6.74 client artifact. Review changes against the upstream `AGENTS.md`, `runelite-client/src/main/java/net/runelite/client/plugins/microbot/AGENTS.md`, and the state-machine guide at that same tag.
+The plugin is compiled against the exact 2.6.74 client artifact. Source changes are checked against:
 
-- Keep HTTP market-data work off the client thread.
-- Put raw RuneLite client-state reads inside `runOnClientThreadOptional` / `invoke`; use Microbot utilities for interactions and widget access.
-- Never block the client thread. Use Microbot `Global.sleepUntil` for game-state waits, and always inspect its result.
-- Re-query state after each asynchronous game action; a helper return or timeout is not proof that the server accepted an action.
-- Do not instantiate Microbot caches/queryables directly.
-- Keep startup/shutdown fast, idempotent, and clean up scheduled work.
-- The current plugin still uses a plugin-owned scheduled workflow rather than Microbot's recommended `Script` + `StateMachineScript` structure for multi-phase automation. Treat migration to that structure as an outstanding architecture task, not as already compliant.
+- `runelite-client/src/main/java/net/runelite/client/plugins/microbot/AGENTS.md`
+- `runelite-client/src/main/java/net/runelite/client/plugins/microbot/statemachine/AGENTS.md`
+- `runelite-client/src/main/java/net/runelite/client/plugins/microbot/api/QUERYABLE_API.md`
 
-## Runtime architecture
-- Keep HTTP market-data work on a dedicated background executor.
-- Keep every game-state read and game action on Microbot's client thread, using supported Microbot utilities. Never read widgets, inventory containers, player location, or GE widgets from the market worker.
-- Use an explicit state machine for the game loop. Each tick should perform one small action, re-read state, and decide again. Avoid long blocking chains inside a state handler.
-- Startup and shutdown must be fast and idempotent. Cancel scheduled work, clear transient UI state, and unregister listeners on shutdown.
-- On logout, loading, hopping, or missing player location, pause game actions. A timeout is not proof an action succeeded.
+Current integration:
+
+- `SmartFlipperScript` is a Guice-injected `StateMachineScript`. Its explicit states cover login, bankroll preparation, GE opening, slot audit, market scan, candidate processing, active-trade monitoring, and recovery.
+- State guards are read-only. Game actions and state changes happen in `onState` delegates.
+- The script deliberately runs while logged out so it can observe logout/world-hop transitions. It takes a fresh client-thread readiness snapshot every tick and performs no game action unless the logged-in player and world location are ready.
+- Market HTTP work is isolated on the market executor. It never reads widgets, inventory, player location, or GE slots.
+- Ordinary walking uses `Rs2Walker.walkStep` from the state loop. If that reports an unreachable route, a separate navigation worker uses Microbot's full route helper, which supports longer routes and transports. The state loop remains free to scan market data.
+- NPC discovery uses Microbot's singleton Queryable cache. RuneLite player, world, GE offer, and widget reads are performed on the client thread.
+- GE offer placement, fill monitoring, cancellation, and collection run on one serialized trade worker. The worker uses explicit `OfferLifecycle` transitions and exact slot ownership checks; the top-level state machine never competes with it for GE UI access.
+- State waits use Microbot `Global.sleepUntil`; short retry pacing uses `Global.sleep`. Production source must not introduce raw `Thread.sleep` polling.
+- Startup and shutdown create/cancel the script and worker executors. No game interaction is run synchronously from plugin startup.
+
+The state machine can be inspected through Microbot's agent-server endpoint: `/statemachine/SmartFlipperScript`.
+
+## Runtime workflow
+
+1. **Session readiness:** wait for a logged-in player with a valid world location. Logout and world hops invalidate session-scoped scan results.
+2. **Bankroll:** read inventory coins, then use the Grand Exchange bank's fresh live snapshot if more GP is needed. A pending withdrawal is marked on disk before the action; the plugin waits for the exact expected inventory balance and never blindly repeats an uncertain withdrawal.
+3. **Navigation:** use one-step walker calls during normal movement; use the full route fallback for transport paths. Re-check actual player position before opening interfaces.
+4. **GE readiness:** return from detail/setup screens to the overview, handle an actually visible Bank PIN prompt, interact with a nearby clerk, then wait for the overview to be confirmed and settled.
+5. **Slot audit:** read all eight offer slots, distinguish accessible slots for the current world, reconcile plugin-owned offers, and fail closed on ambiguous snapshots or ownership mismatches.
+6. **Market discovery:** scan independently of GE interface readiness. While an offer worker is active, market data can refresh but no second worker can manipulate GE slots.
+7. **Candidate processing:** require fresh prices, volume, item mapping, buy-limit data, sufficient uncommitted GP, a confirmed GE overview, and an owned-slot audit before submitting a buy.
+8. **Trade lifecycle:** verify the exact new slot before registering ownership; monitor actual fills; cancel only the plugin-owned unfilled remainder; collect only that exact slot; reconcile actual inventory/GP deltas; then place or persist the sell position.
+9. **Recovery:** on restart or ambiguous action, do not adopt unknown offers. Require exact slot identity and manual review when state cannot be proven.
 
 ## Login and account safety
-- Detect game state first. Do not store, request, log, or transmit account passwords or Jagex credentials.
-- If logged out, wait for the user's configured Microbot/Jagex login flow. If interactive authentication or a login error appears, pause and show the reason rather than attempting to bypass it.
-- Re-check the active profile and logged-in state after login. Never infer login succeeded just because an attempt started.
+
+- Never store, request, log, or transmit account passwords or Jagex credentials.
+- Use the user's configured Microbot/Jagex login flow. If authentication or a blocking event prevents progress, wait and expose the reason.
+- Re-check the active game session after login. Starting a login or interaction attempt is not proof that it succeeded.
 
 ## Walking and GE arrival
-- Prefer Microbot's supported Rs2GrandExchange.walkToGrandExchange() and Rs2Walker route utilities over raw clicks.
-- A successful path request is not proof of arrival. Re-check the local player's location and GE clerk/interface state before interacting.
-- If pathing fails, times out, or the player is in an unexpected scene, stop and expose a recoverable status. Do not repeat an unbounded walk loop.
+
+- Re-check local-player position after every navigation step.
+- `walkStep` is the normal non-blocking path; it is not suitable for all transport routes. The full-route fallback runs separately so market discovery is not blocked by travel.
+- A path request is not proof of arrival. Do not interact with the clerk until the player is actually within the GE arrival distance.
+- If the player intentionally leaves the GE after arrival, wait for the player to return rather than pulling them back automatically.
 
 ## Bank and starter capital
-- Count inventory coins from a fresh inventory snapshot.
-- Open the bank using the supported bank utility and verify it actually opened.
-- Distinguish a saved bank mirror from a fresh live bank snapshot. Microbot's bank API tracks a live bank epoch; use only a post-open live snapshot for spendable-bank balance.
-- Calculate spendable GP as inventory coins plus confirmed live bank coins, less reserved GP and existing offer commitments. Do not count uncollected GE proceeds twice.
-- Keep starter-capital discovery read-only until item and coin handling have dedicated tests.
+
+- Count inventory coins from a fresh client-thread snapshot.
+- Use only a fresh live bank snapshot after the bank has opened; a saved bank mirror is not proof of current bank balance.
+- The progressive bankroll target is bounded by the supported GP amount. Withdraw only the amount needed to reach that target.
+- Persist a pending-withdrawal marker before sending the bank action. Clear it only after the inventory balance reaches the expected target and the bank is closed. If the result is ambiguous or the plugin restarts mid-withdrawal, pause for manual inspection rather than issuing a duplicate withdrawal.
+- If the bank route is unavailable but inventory GP exists, continue with the confirmed inventory float rather than trapping the workflow in a bank loop.
 
 ## Grand Exchange ownership and offer safety
-- Read all eight slots before starting. Existing offers may belong to the user; never cancel or modify an offer unless this running plugin registered it and the fresh slot observation still matches its item ID and side.
-- Register ownership only after the client confirms the intended offer actually appeared in the expected slot.
+
+- Read the complete eight-slot offer array before trading. Only accessible slots for the current world may be used.
+- Existing offers are user-owned unless this running plugin has a matching ownership-ledger entry. Never cancel, collect, or modify an unknown offer.
+- Register ownership only after the exact intended item, side, quantity, price, and slot appear in a fresh post-submit snapshot.
 - Track requested quantity, limit price, actual filled quantity, and actual spent/proceeds from live offer details. Never infer fills from market prints.
-- Reconcile the slot before every retry, cancellation, collection, or sell action.
-- Prefer slot-specific collection. Microbot's broad cancellation helpers can collect other completed offers as a side effect; do not call them unless the side effects are explicitly acceptable and every affected slot is accounted for.
-- Release ownership only after a fresh observation confirms the slot is empty. A timeout, null read, disconnect, or ambiguous state is not confirmation.
-- After plugin restart, do not adopt or manage unknown pre-existing offers. Start in read-only reconciliation mode and require explicit user review.
+- Reconcile slot identity before every retry, cancellation, collection, or sell action.
+- Prefer slot-specific collection. Never use collect-all or cancel-all.
+- Release ownership only after a fresh observation confirms the exact slot is empty. A timeout, null read, disconnect, or ambiguous state is not confirmation.
+- After plugin restart, do not adopt unknown pre-existing offers. Preserve the recovery marker and require review when ownership cannot be proven.
 
 ## Trading guards
-- Refuse a new offer when price data is stale, a five-minute bucket is invalid, an item mapping/buy limit is missing, a GE slot is unavailable, inventory/bank state is uncertain, or the minimum after-tax profit floor is not met.
-- Subtract all active offer commitments from available capital before allocating another order.
+
+- Refuse a new offer when price data is stale, a volume bucket is invalid, an item mapping or buy limit is missing, a GE slot is unavailable, inventory/bank state is uncertain, or the after-tax profit floor is not met.
+- Subtract active offer commitments before allocating more GP.
 - Use actual average buy cost from confirmed spend divided by confirmed filled quantity for the sell-side profit check.
-- Treat partial fills as real inventory/capital positions. Cancel only the unfilled remainder after re-checking state; collect the completed portion and account for it before choosing the next item.
-- Keep a hard per-order budget, total committed-capital ceiling, maximum active owned slots, and a manual stop switch.
+- Treat partial fills as real inventory and capital positions. Cancel only the unfilled remainder after re-checking state; collect and reconcile the completed portion before choosing the next item.
+- Progressive capital mode controls the working float, concurrent buy slots, and scan cadence. Do not add arbitrary retry caps or hidden restrictions without an explicit design decision.
 - A market spread is not a guaranteed fill or realized profit. Track realized GP and elapsed time, not just scanner estimates.
 
-## Test progression
-1. Unit tests for prices, tax, capital allocation, ownership, state transitions, and partial-fill accounting.
+## Release test progression
+
+1. Run unit tests for pricing, tax, capital allocation, ownership, lifecycle transitions, and partial-fill accounting.
 2. Build against the exact published Microbot client version used by the user.
-3. Runtime read-only test: login detection, GE walking, inventory/bank snapshots, and all eight GE slots; no offers.
-4. Paper mode using conservative fill assumptions; do not claim a fill without a real observed execution.
-5. Verify the automatic execution path in-game with the user monitoring the first orders; confirm the selected item, amount, price, slot ownership, and recovery behavior. Do not treat a successful build as an in-game test.
-6. Verify restart, logout, full inventory, bank PIN, world hop, stale API data, no available GE slots, partial fills, and manual takeover before increasing trade limits.
+3. Verify startup, login/logout, world hop, bank snapshots, withdrawal marker recovery, GE navigation, GE overview readiness, and slot audit.
+4. With the user monitoring, verify one buy offer from submission through actual fill/partial fill, exact-slot collection, and sell placement.
+5. Verify multiple independent resting sells, continued market scanning during active offers, and no interaction with foreign offers.
+6. Verify restart recovery, Bank PIN, full inventory, stale API data, no available GE slots, partial fills, and manual takeover before increasing trading exposure.
 
 ## Version compatibility
-The project currently targets the published Microbot 2.6.74 client artifact. The upstream development branch contains newer changes and recent fixes, but source-only changes must not be assumed present in a released client JAR. Keep the compile target pinned until the exact client artifact and its API are verified together.
+
+The project targets the published Microbot 2.6.74 client artifact. Newer development-branch APIs must not be assumed present in the user's released client JAR. Keep the compile target pinned until the exact client artifact and its API are verified together.
