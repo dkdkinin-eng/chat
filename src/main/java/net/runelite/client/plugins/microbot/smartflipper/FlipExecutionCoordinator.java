@@ -363,7 +363,7 @@ final class FlipExecutionCoordinator {
                         position.currentSellPrice(), position.actualBuyCostPerItem(),
                         retryAdjustmentPercent, minimumNetProfitPerItem,
                         currentGp.get(), fastReference);
-                if (currentGp.get() > 0 && !possibleReduction.isPresent()) {
+                if (!possibleReduction.isPresent()) {
                     return SellMaintenanceResult.notDue();
                 }
             }
