@@ -84,9 +84,6 @@ public class SmartFlipperPlugin extends Plugin {
     private volatile long loggedInSinceMillis;
     private volatile long geOverviewSinceMillis;
     private volatile boolean reachedGrandExchange;
-    private volatile boolean geOpenAttempted;
-    private volatile boolean geWasConfirmedOpen;
-    private volatile int geOpenAttempts;
     private volatile boolean executionPaused;
     private volatile boolean geSnapshotValid;
     private volatile long foreignOfferCount;
@@ -214,9 +211,6 @@ public class SmartFlipperPlugin extends Plugin {
             reachedGrandExchange = false;
             loggedInSinceMillis = 0;
             geOverviewSinceMillis = 0;
-            geOpenAttempted = false;
-            geWasConfirmedOpen = false;
-            geOpenAttempts = 0;
             scanStatus = "Waiting for login";
             return false;
         }
@@ -276,7 +270,6 @@ public class SmartFlipperPlugin extends Plugin {
             return false;
         }
         if (Rs2GrandExchange.isOpen()) {
-            geWasConfirmedOpen = true;
             if (geOverviewSinceMillis == 0) geOverviewSinceMillis = now;
             if (now - geOverviewSinceMillis < POST_GE_OPEN_SETTLE_MILLIS) {
                 scanStatus = "Grand Exchange opened; waiting for interface to settle";
@@ -287,32 +280,22 @@ public class SmartFlipperPlugin extends Plugin {
         }
         geOverviewSinceMillis = 0;
 
-        // Open at most twice per login. The old five-second retry loop could
-        // repeatedly interact with the clerk when the widget state was delayed.
-        if (geWasConfirmedOpen) {
-            scanStatus = "GE closed; waiting for manual reopen";
-            return false;
-        }
-        if (geOpenAttempted && geOpenAttempts >= 2) {
-            scanStatus = "GE did not open; open it manually";
-            return false;
-        }
-        if (geOpenAttempted && now - lastOpenAttemptMillis < 20_000L) {
+        // Retry indefinitely while the player remains at the GE and the
+        // overview is not open. A 10-second cooldown prevents rapid repeated
+        // clicks while allowing recovery from delayed widgets or missed input.
+        if (now - lastOpenAttemptMillis < 10_000L) {
             scanStatus = "Waiting for GE interface confirmation";
             return false;
         }
-        geOpenAttempted = true;
-        geOpenAttempts++;
         lastOpenAttemptMillis = now;
-        scanStatus = geOpenAttempts == 1 ? "Opening Grand Exchange" : "Retrying GE open once";
+        scanStatus = "Opening Grand Exchange";
         boolean opened = Rs2GrandExchange.openExchange();
         if (opened || Rs2GrandExchange.isOpen()) {
-            geWasConfirmedOpen = Rs2GrandExchange.isOpen();
             geOverviewSinceMillis = now;
             scanStatus = "Grand Exchange opened; waiting for interface to settle";
             return false;
         }
-        scanStatus = "GE open not confirmed; waiting before one retry";
+        scanStatus = "GE open not confirmed; will retry";
         return false;
     }
 
@@ -555,9 +538,6 @@ public class SmartFlipperPlugin extends Plugin {
         loggedInSinceMillis = 0;
         geOverviewSinceMillis = 0;
         reachedGrandExchange = false;
-        geOpenAttempted = false;
-        geWasConfirmedOpen = false;
-        geOpenAttempts = 0;
         geSnapshotValid = false;
         foreignOfferCount = 0;
         mismatchedOfferCount = 0;
