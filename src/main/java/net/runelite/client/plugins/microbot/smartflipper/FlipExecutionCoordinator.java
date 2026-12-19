@@ -396,7 +396,7 @@ final class FlipExecutionCoordinator {
             nextPrice = reduced.orElse(position.currentSellPrice());
         }
         if (nextPrice <= 0 || nextPrice > Integer.MAX_VALUE || remaining > Integer.MAX_VALUE) {
-            PendingSellPosition held = position.reoffer(-1, 0, 0,
+            PendingSellPosition held = position.reoffer(-1, 0, System.currentTimeMillis(),
                     filledSinceLastCheck, netGpSinceLastCheck);
             return SellMaintenanceResult.updated(held, "Sell price or quantity is outside supported range; inventory held safely.");
         }
@@ -410,7 +410,7 @@ final class FlipExecutionCoordinator {
                 return SellMaintenanceResult.recovery(
                         "Repriced sell was attempted but not verified: " + placement.getMessage());
             }
-            PendingSellPosition held = position.reoffer(-1, 0, 0,
+            PendingSellPosition held = position.reoffer(-1, 0, System.currentTimeMillis(),
                     filledSinceLastCheck, netGpSinceLastCheck);
             return SellMaintenanceResult.updated(held,
                     "Items collected; waiting for an available sell slot: " + placement.getMessage());
