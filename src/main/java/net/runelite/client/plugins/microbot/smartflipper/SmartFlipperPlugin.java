@@ -564,7 +564,7 @@ public class SmartFlipperPlugin extends Plugin {
         for (GrandExchangeReadOnlyGateway.SlotSnapshot slot : gateway.getLastSnapshot()) {
             String prefix = (slot.getSlot() + 1) + " ";
             if (!slot.isOccupied()) {
-                lines.add(prefix + "FREE");
+                lines.add(prefix + (slot.isAvailable() ? "FREE" : "LOCKED"));
                 continue;
             }
             String side = slot.isSelling() ? "SELL" : "BUY";
