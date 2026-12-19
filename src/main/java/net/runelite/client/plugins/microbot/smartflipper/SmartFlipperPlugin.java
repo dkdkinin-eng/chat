@@ -759,6 +759,11 @@ public class SmartFlipperPlugin extends Plugin {
             scanStatus = "Automated trading blocked by GE slot audit: " + geSlotStatus;
             return;
         }
+        if (geGateway == null || geGateway.getLastSnapshot().stream()
+                .noneMatch(slot -> !slot.isOccupied() && slot.isAvailable())) {
+            scanStatus = "No empty GE slot; waiting for an offer to finish.";
+            return;
+        }
         if (!Rs2GrandExchange.isOpen() || Rs2GrandExchange.isOfferScreenOpen()) {
             scanStatus = "Waiting for the GE overview to be open.";
             return;
