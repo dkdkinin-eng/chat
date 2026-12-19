@@ -262,6 +262,16 @@ public class SmartFlipperPlugin extends Plugin {
     public void onGameStateChanged(GameStateChanged event) {
         if (event.getGameState() != net.runelite.api.GameState.LOGGED_IN) {
             updateSessionReadiness(false);
+            if (navigationExecutor != null) {
+                List<Runnable> cancelled = navigationExecutor.shutdownNow();
+                navigationExecutor = null;
+                if (!cancelled.isEmpty()) {
+                    navigationInProgress.set(false);
+                    navigationWorkerGeneration = -1L;
+                    navigationTarget = "";
+                    navigationStatus = "Stopped after session change";
+                }
+            }
         }
     }
 
@@ -539,13 +549,20 @@ public class SmartFlipperPlugin extends Plugin {
         }
     }
 
+    private synchronized void ensureNavigationExecutor() {
+        if (navigationExecutor == null || navigationExecutor.isShutdown()) {
+            navigationExecutor = Executors.newSingleThreadExecutor(r -> {
+                Thread thread = new Thread(r, "SmartFlipper-Navigation");
+                thread.setDaemon(true);
+                return thread;
+            });
+        }
+    }
+
     private void requestNavigation(net.runelite.api.coords.WorldPoint target, int arrivalDistance,
                                    String targetName) {
         if (navigationInProgress.get()) return;
-        if (navigationExecutor == null || navigationExecutor.isShutdown()) {
-            navigationStatus = "Navigation executor unavailable";
-            return;
-        }
+        ensureNavigationExecutor();
         if (!navigationInProgress.compareAndSet(false, true)) return;
         final long workerGeneration = sessionGeneration;
         navigationWorkerGeneration = workerGeneration;
