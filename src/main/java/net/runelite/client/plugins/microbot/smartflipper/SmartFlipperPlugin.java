@@ -309,7 +309,7 @@ public class SmartFlipperPlugin extends Plugin {
         java.util.Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = gateway.snapshot();
         if (!snapshot.isPresent()) {
             geSnapshotValid = false;
-            geSlotStatus = "Client snapshot unavailable";
+            geSlotStatus = gateway.getLastSnapshotDiagnostic();
             return;
         }
         List<com.dkdkinin.smartflipper.market.OfferOwnershipReconciler.SlotObservation> observations =
@@ -332,7 +332,7 @@ public class SmartFlipperPlugin extends Plugin {
         }
         if (!reconciled.validSnapshot()) {
             geSnapshotValid = false;
-            geSlotStatus = "Snapshot rejected";
+            geSlotStatus = "Snapshot rejected: " + gateway.getLastSnapshotDiagnostic();
             return;
         }
         long occupied = reconciled.slots().stream()
@@ -351,8 +351,9 @@ public class SmartFlipperPlugin extends Plugin {
         foreignOfferCount = foreign;
         mismatchedOfferCount = mismatched;
         geSnapshotValid = true;
-        geSlotStatus = occupied + " occupied / " + (8 - occupied)
-                + " free; owned " + owned + ", foreign " + foreign + ", mismatch " + mismatched;
+        geSlotStatus = gateway.getLastSnapshotDiagnostic() + " | "
+                + occupied + " occupied, " + (8 - occupied) + " free"
+                + "; owned " + owned + ", foreign " + foreign + ", mismatch " + mismatched;
     }
 
     private int maxGpPerTrade() {
@@ -384,7 +385,7 @@ public class SmartFlipperPlugin extends Plugin {
             return;
         }
         if (!geSnapshotValid || foreignOfferCount > 0 || mismatchedOfferCount > 0) {
-            scanStatus = "Live trading waiting: clear foreign/mismatched GE offers and refresh slot audit.";
+            scanStatus = "Live trading blocked by GE slot audit: " + geSlotStatus;
             return;
         }
         if (!Rs2GrandExchange.isOpen() || Rs2GrandExchange.isOfferScreenOpen()) {
