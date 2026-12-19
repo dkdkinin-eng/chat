@@ -91,7 +91,13 @@ final class FlipExecutionCoordinator {
                 || Microbot.getClient().isClientThread()) {
             return ExecutionResult.failed(Status.FAILED, "Execution must run on a worker thread.");
         }
-        if (!Microbot.isLoggedIn()) {
+        Optional<Boolean> loggedInSnapshot = Microbot.getClientThread()
+                .runOnClientThreadOptional(() -> {
+                    net.runelite.api.Client client = Microbot.getClient();
+                    return client != null
+                            && client.getGameState() == net.runelite.api.GameState.LOGGED_IN;
+                });
+        if (!loggedInSnapshot.orElse(false)) {
             return ExecutionResult.failed(Status.FAILED, "Waiting for a logged-in game session.");
         }
 
