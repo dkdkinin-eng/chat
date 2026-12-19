@@ -104,6 +104,7 @@ public class SmartFlipperPlugin extends Plugin {
     private volatile boolean bankrollCheckComplete;
     private volatile long foreignOfferCount;
     private volatile long mismatchedOfferCount;
+    private volatile long lastAutomaticRecoveryAttemptMillis;
     private Path recoveryFlagPath;
     private Path inProgressFlagPath;
 
@@ -171,8 +172,7 @@ public class SmartFlipperPlugin extends Plugin {
             // this worker may only refresh market data; it must not navigate,
             // open/close GE interfaces, inspect slots, or submit another trade.
             boolean tradeActiveAtStart = executionInProgress.get();
-            if (!tradeActiveAtStart && executionPaused) {
-                scanStatus = "Live trading paused: manual recovery required. Inspect the GE and inventory.";
+            if (!tradeActiveAtStart && executionPaused && !attemptAutomaticRecovery()) {
                 return;
             }
             if (!tradeActiveAtStart) {
@@ -760,6 +760,80 @@ public class SmartFlipperPlugin extends Plugin {
         double liquidity = Math.sqrt(Math.max(1L,
                 Math.min(1_000_000L, plan.opportunity().volume5m())));
         return plan.estimatedTotalNetProfit() * liquidity;
+    }
+
+    /**
+     * Automatically recover only offers still present in this process's
+     * positively-confirmed ownership ledger. The controller verifies slot,
+     * item, side and price before aborting/collecting. A zero-fill recovery
+     * can safely resume; any fill means an inventory position needs review.
+     */
+    private boolean attemptAutomaticRecovery() {
+        com.dkdkinin.smartflipper.market.OwnedOfferLedger ledger = ownedOfferLedger;
+        GrandExchangeOwnedOfferController controller = offerController;
+        if (ledger == null || controller == null || ledger.size() == 0) {
+            scanStatus = "Recovery paused: no in-memory owned-offer record to verify. Inspect GE manually.";
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastAutomaticRecoveryAttemptMillis < 15_000L) {
+            scanStatus = "Recovering owned GE offer; next safe check shortly";
+            return false;
+        }
+        lastAutomaticRecoveryAttemptMillis = now;
+        if (!Microbot.isLoggedIn() || !Rs2GrandExchange.isOpen()) {
+            scanStatus = "Recovery waiting for login and GE overview";
+            return false;
+        }
+        if (Rs2GrandExchange.isOfferScreenOpen()
+                || net.runelite.client.plugins.microbot.util.widget.Rs2Widget.isWidgetVisible(
+                        net.runelite.api.gameval.InterfaceID.GeOffers.SETUP)) {
+            Rs2GrandExchange.backToOverview();
+            scanStatus = "Recovery returning to GE overview";
+            return false;
+        }
+        if (geGateway == null || !geGateway.snapshot().isPresent()) {
+            scanStatus = "Recovery waiting for a fresh GE slot snapshot";
+            return false;
+        }
+
+        boolean anyFilled = false;
+        List<com.dkdkinin.smartflipper.market.OwnedOfferLedger.OwnedOffer> owned = ledger.snapshot();
+        for (com.dkdkinin.smartflipper.market.OwnedOfferLedger.OwnedOffer offer : owned) {
+            GrandExchangeOwnedOfferController.Result recovered =
+                    controller.cancelAndCollect(offer.slot(), offer.itemId(), offer.side());
+            if (!recovered.isSuccess()) {
+                scanStatus = "Recovery retry: " + recovered.getMessage();
+                return false;
+            }
+            if (recovered.getFilledQuantity() > 0) {
+                anyFilled = true;
+            } else {
+                noFillCooldownUntil.put(offer.itemId(),
+                        System.currentTimeMillis() + NO_FILL_ITEM_COOLDOWN_MILLIS);
+            }
+        }
+        if (ledger.size() != 0) {
+            scanStatus = "Recovery incomplete: an owned offer is still tracked";
+            return false;
+        }
+        if (anyFilled) {
+            pauseExecution("Owned offer was collected, but it had partial fills. Review the returned items/GP before resuming.");
+            return false;
+        }
+
+        try {
+            Files.deleteIfExists(inProgressFlagPath);
+            Files.deleteIfExists(recoveryFlagPath);
+        } catch (IOException failure) {
+            pauseExecution("Offers were safely cleared, but recovery markers could not be removed: "
+                    + failure.getMessage());
+            return false;
+        }
+        executionPaused = false;
+        scanStatus = "Recovery complete: owned offer cleared and GP/items reconciled";
+        log.info("Smart Flipper automatically recovered and cleared its owned no-fill offer.");
+        return true;
     }
 
     private void pauseExecution(String reason) {
