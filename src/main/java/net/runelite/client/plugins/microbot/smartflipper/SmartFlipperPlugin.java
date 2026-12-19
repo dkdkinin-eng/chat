@@ -908,7 +908,7 @@ public class SmartFlipperPlugin extends Plugin {
             scanStatus = "Waiting for a nearby Grand Exchange Clerk";
             return false;
         }
-        boolean interacted = clerk.interact("exchange");
+        boolean interacted = clerk.click("Exchange");
         scanStatus = interacted
                 ? "GE clerk interacted; waiting for interface confirmation"
                 : "GE clerk interaction failed; opening will retry";
