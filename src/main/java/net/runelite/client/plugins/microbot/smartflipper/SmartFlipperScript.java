@@ -68,6 +68,12 @@ final class SmartFlipperScript extends StateMachineScript<SmartFlipperScript.Sta
                         .because("Execution recovery is required")
                         .goTo(State.RECOVERY),
                 Transition.<State>from(State.PREPARING_BANKROLL)
+                        .when(() -> plugin.hasInventoryGpForScan() && plugin.isMarketScanDue()
+                                && !plugin.isMarketScanInProgress(),
+                                "hasInventoryGpForScan && marketScanDue && !marketScanInProgress")
+                        .because("Discover affordable items while bank preparation continues")
+                        .goTo(State.SCANNING_MARKET),
+                Transition.<State>from(State.PREPARING_BANKROLL)
                         .when(plugin::isBankrollReady, "bankrollReady")
                         .because("Inventory float is ready or pending sells need management")
                         .goTo(State.OPENING_GE),
@@ -155,6 +161,10 @@ final class SmartFlipperScript extends StateMachineScript<SmartFlipperScript.Sta
                         .when(plugin::isExecutionInProgress, "executionInProgress")
                         .because("A buy or sell worker now owns the GE")
                         .goTo(State.WAITING_FOR_TRADE),
+                Transition.<State>from(State.PROCESSING_CANDIDATES)
+                        .when(() -> !plugin.isBankrollReady(), "!bankrollReady")
+                        .because("Finish bankroll preparation before opening the GE for execution")
+                        .goTo(State.PREPARING_BANKROLL),
                 Transition.<State>from(State.PROCESSING_CANDIDATES)
                         .when(() -> !plugin.isGeReady(), "!geReady")
                         .because("Candidate data is retained until GE is ready")
