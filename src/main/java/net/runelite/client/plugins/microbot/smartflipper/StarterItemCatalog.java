@@ -13,9 +13,12 @@ final class StarterItemCatalog {
             314,   // Feathers
             882,   // Bronze arrows
             554, 555, 556, 557, 558, 559, // Elemental, mind and body runes
+            560, 561, 562, 563, 564, 9075, // Death, nature, chaos, law, cosmic and astral runes
             1511,  // Logs
-            436, 438, 440, // Copper, tin and iron ore
-            2349   // Bronze bar
+            436, 438, 440, 442, // Copper, tin, iron and silver ore
+            884, 886, // Iron and steel arrows
+            1601, 1603, 1605, 1607, // Diamond, ruby, emerald and sapphire
+            2349, 2355, 2357 // Bronze, silver and gold bars
     );
 
     private static final Set<Integer> MEDIUM_GP = union(LOW_GP, immutableSet(
