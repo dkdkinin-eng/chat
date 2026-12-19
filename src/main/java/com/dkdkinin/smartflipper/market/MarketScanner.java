@@ -109,6 +109,7 @@ public final class MarketScanner {
         } catch (ExecutionException | CompletionException failure) {
             pricesFuture.cancel(true);
             volumeFuture.cancel(true);
+            hourlyVolumeFuture.cancel(true);
             Throwable cause = failure.getCause();
             if (cause instanceof CompletionException && cause.getCause() != null) {
                 cause = cause.getCause();
@@ -155,8 +156,9 @@ public final class MarketScanner {
                     activity.balancedVolume(), maxQuoteAgeSeconds,
                     minimumVolume5m, minimumReturnPercent).ifPresent(results::add);
         }
-        results.sort(Comparator.comparingLong(
-                Opportunity::estimatedNetProfitPerItem).reversed());
+        results.sort(Comparator.comparingDouble((Opportunity item) ->
+                item.estimatedNetProfitPerItem()
+                        * Math.sqrt(Math.max(1L, item.volume5m()))).reversed());
         progress.accept("Scan: " + shortlistedItems + " shortlisted / " + eligibleItems
                 + " tradeable; " + pricedItems + " priced; " + activeItems
                 + " active; " + sustainedItems + " sustained; " + affordableItems + " affordable; "
