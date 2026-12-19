@@ -178,11 +178,10 @@ final class GrandExchangeOfferSubmitter {
             actionError = failure.getClass().getSimpleName() + ": " + failure.getMessage();
         }
 
-        if (!requestAccepted) {
-            return PlacementResult.failedAfterAction("Microbot did not confirm submission. Inspect the GE manually before retrying."
-                    + (actionError == null ? "" : " (" + actionError + ")"));
-        }
-
+        // Microbot's helper can return false after opening the buy setup screen
+        // (for example, when search widgets do not appear in time). Do not assume
+        // that false means no offer was submitted: reconcile the actual GE slots
+        // even when the helper did not report success.
         AtomicReference<PlacementResult> terminalResult = new AtomicReference<>();
         Global.sleepUntil(() -> {
             if (Thread.currentThread().isInterrupted() || !ScriptPauseController.awaitResume()) {
@@ -214,8 +213,44 @@ final class GrandExchangeOfferSubmitter {
         }, (int) POST_SUBMIT_TIMEOUT_MILLIS);
 
         PlacementResult result = terminalResult.get();
-        if (result != null) return result;
-        return PlacementResult.failedAfterAction("No matching new offer appeared within the confirmation window. Inspect the GE manually; do not retry blindly.");
+        if (result != null && result.isConfirmed()) return result;
+        String reason = result == null
+                ? "No matching new offer appeared within the confirmation window."
+                : result.getMessage();
+        if (!requestAccepted && actionError != null) reason += " (" + actionError + ")";
+        return recoverOfferScreen(reason + " Inspect the GE manually; do not retry blindly.");
+    }
+
+    /**
+     * A failed Microbot request can leave the GE on the buy/sell setup screen.
+     * Returning to the overview is non-destructive: it does not cancel or collect
+     * an offer. First verify the screen state, then use Microbot's supported
+     * navigation helper and confirm the overview before returning control.
+     */
+    private PlacementResult recoverOfferScreen(String reason) {
+        if (Microbot.getClientThread() == null) {
+            return PlacementResult.failedAfterAction(reason + " Client thread unavailable; GE screen needs manual inspection.");
+        }
+        Optional<Boolean> onOfferScreen = Microbot.getClientThread()
+                .runOnClientThreadOptional(Rs2GrandExchange::isOfferScreenOpen);
+        if (!onOfferScreen.isPresent() || !onOfferScreen.get()) {
+            return PlacementResult.failedAfterAction(reason + " GE screen state was not confirmed; inspect manually.");
+        }
+
+        try {
+            Rs2GrandExchange.backToOverview();
+        } catch (RuntimeException navigationFailure) {
+            return PlacementResult.failedAfterAction(reason + " Could not return from GE setup: "
+                    + navigationFailure.getClass().getSimpleName() + ": " + navigationFailure.getMessage());
+        }
+
+        boolean overviewConfirmed = Global.sleepUntil(() ->
+                Microbot.getClientThread().runOnClientThreadOptional(() ->
+                        Rs2GrandExchange.isOpen() && !Rs2GrandExchange.isOfferScreenOpen())
+                        .orElse(false), 4_000);
+        return PlacementResult.failedAfterAction(reason + (overviewConfirmed
+                ? " Returned to the GE overview; no blind retry was made."
+                : " GE overview could not be confirmed; inspect the interface manually."));
     }
 
     private int selectAvailableSlot(List<GrandExchangeReadOnlyGateway.SlotSnapshot> snapshot,
