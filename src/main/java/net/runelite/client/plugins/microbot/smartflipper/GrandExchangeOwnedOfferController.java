@@ -99,15 +99,47 @@ final class GrandExchangeOwnedOfferController {
         long transactedGp = terminal.getTransactedGp();
         long expectedItemDelta = expectedInventoryDelta(side, filledQuantity);
 
-        // This is deliberately slot-specific; no collect-all helper is used.
-        // Respect Microbot's return value before waiting for the client snapshot.
-        boolean collectionStarted = Rs2GrandExchange.collectOffer(GrandExchangeSlots.values()[slot], false);
-        if (!collectionStarted) {
-            return Result.failed("Microbot could not collect the exact owned slot; ownership remains tracked.");
-        }
+        // Collection can fail transiently when the GE details widget has not
+        // finished opening or the first click is not accepted. Re-read the exact
+        // slot after every attempt; retry only while the same owned terminal offer
+        // is still present. Never use collect-all or touch a different slot.
+        boolean emptied = false;
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> currentOptional = gateway.snapshot();
+            if (!currentOptional.isPresent()) {
+                return Result.failed("Could not re-read the owned slot during collection recovery.");
+            }
+            GrandExchangeReadOnlyGateway.SlotSnapshot current = currentOptional.get().get(slot);
+            if (!current.isOccupied()) {
+                emptied = true;
+                break;
+            }
+            if (!matchesOwned(current, owned) || !isTerminal(current.getState())) {
+                return Result.failed("Owned slot changed during collection recovery; refusing another click.");
+            }
 
-        if (!waitForEmptySlot(slot)) {
-            return Result.failed("The owned slot did not become empty; ownership remains tracked.");
+            boolean collectionStarted = Rs2GrandExchange.collectOffer(GrandExchangeSlots.values()[slot], false);
+            if (collectionStarted && waitForEmptySlot(slot)) {
+                emptied = true;
+                break;
+            }
+
+            // collectOffer may have opened the detail page but failed to observe
+            // the close. Return to the overview before the next verified attempt.
+            if (Rs2GrandExchange.isOfferScreenOpen()) {
+                Rs2GrandExchange.backToOverview();
+            }
+            if (attempt < 3) {
+                try {
+                    Thread.sleep(500L);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return Result.failed("Collection recovery was interrupted; the owned offer remains tracked.");
+                }
+            }
+        }
+        if (!emptied) {
+            return Result.failed("Could not collect the owned offer after three verified attempts; it remains tracked for recovery.");
         }
         Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> afterOptional = gateway.snapshot();
         if (!afterOptional.isPresent()) {
