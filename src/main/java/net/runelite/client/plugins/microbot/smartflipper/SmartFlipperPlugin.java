@@ -904,6 +904,11 @@ public class SmartFlipperPlugin extends Plugin {
             return false;
         }
         UiSnapshot ui = uiSnapshot.get();
+        if (ui.bankOpen) {
+            Rs2Bank.closeBank();
+            scanStatus = "Closing bank before opening the Grand Exchange";
+            return false;
+        }
         if (ui.geOfferScreen || ui.geSetupVisible) {
             geOverviewSinceMillis = 0;
             scanStatus = "Returning to Grand Exchange overview";
