@@ -541,6 +541,7 @@ public class SmartFlipperPlugin extends Plugin {
         try {
             navigationExecutor.submit(() -> {
                 try {
+                    if (Thread.currentThread().isInterrupted() || workerGeneration != sessionGeneration) return;
                     WalkerState result = Rs2Walker.walkWithState(target, arrivalDistance);
                     if (workerGeneration == sessionGeneration
                             && navigationWorkerGeneration == workerGeneration) {
@@ -1125,6 +1126,10 @@ public class SmartFlipperPlugin extends Plugin {
     private void maintainPendingSell(PendingSellPosition position, long workerGeneration) {
         boolean markerCreated = false;
         try {
+            if (Thread.currentThread().isInterrupted() || workerGeneration != sessionGeneration) {
+                pauseExecution("Pending-sell worker was interrupted or belongs to an expired game session.");
+                return;
+            }
             if (inProgressFlagPath == null) {
                 pauseExecution("Pending sell execution marker path is unavailable.");
                 return;
