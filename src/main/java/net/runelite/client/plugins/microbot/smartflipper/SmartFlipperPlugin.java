@@ -210,8 +210,12 @@ public class SmartFlipperPlugin extends Plugin {
             }
             lastMarketScanEpochMillis = now;
 
-            // During a live trade, the execution worker alone refreshes GE slots.
-            java.util.Set<Integer> starterItems = StarterItemCatalog.forMode(config.capitalMode());
+            // The market API returns bulk data, so scan the complete mapped
+            // universe instead of missing profitable niche items outside a
+            // hand-maintained starter list. Membership is checked against the
+            // current world before any item can become a candidate.
+            boolean membersWorld = Microbot.getClient() != null
+                    && Microbot.getClient().getWorldType().contains(net.runelite.api.WorldType.MEMBERS);
             MarketScanner scanner = new MarketScanner(
                     priceClient,
                     MAX_QUOTE_AGE_SECONDS,
@@ -220,7 +224,7 @@ public class SmartFlipperPlugin extends Plugin {
                     status -> {
                         if (!executionInProgress.get()) scanStatus = status;
                     });
-            List<Opportunity> found = scanner.scan(scanBudget, starterItems);
+            List<Opportunity> found = scanner.scan(scanBudget, null, membersWorld);
             opportunities = found;
             lastScanEpochMillis = System.currentTimeMillis();
             if (historyWriter != null) {
