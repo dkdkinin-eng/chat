@@ -263,7 +263,8 @@ public class SmartFlipperPlugin extends Plugin {
             return false;
         }
         currentInventoryGp = inventory.get();
-        if (currentInventoryGp > 0) return true;
+        long targetFloat = maxGpPerTrade();
+        if (currentInventoryGp >= targetFloat) return true;
 
         // A detail/setup page is returned to the overview without touching offers.
         if (Rs2GrandExchange.isOfferScreenOpen() || Rs2GrandExchange.isOfferSetupOpen()) {
@@ -279,19 +280,25 @@ public class SmartFlipperPlugin extends Plugin {
                 scanStatus = "Walking to Grand Exchange bank";
                 boolean nearBank = Rs2Bank.walkToBank(BankLocation.GRAND_EXCHANGE);
                 if (!nearBank && !Rs2Bank.isOpen()) {
-                    scanStatus = "Travelling to Grand Exchange bank";
-                    return false;
+                    scanStatus = currentInventoryGp > 0
+                            ? "Bank route unavailable; using inventory GP"
+                            : "Travelling to Grand Exchange bank";
+                    return currentInventoryGp > 0;
                 }
             } else {
-                scanStatus = "Travelling to Grand Exchange bank";
-                return false;
+                scanStatus = currentInventoryGp > 0
+                        ? "Bank route unavailable; using inventory GP"
+                        : "Travelling to Grand Exchange bank";
+                return currentInventoryGp > 0;
             }
         }
 
         scanStatus = "Opening bank and checking GP";
         if (!Rs2Bank.openBank()) {
-            scanStatus = "Bank not ready; will retry";
-            return false;
+            scanStatus = currentInventoryGp > 0
+                    ? "Bank not ready; using inventory GP"
+                    : "Bank not ready; will retry";
+            return currentInventoryGp > 0;
         }
         if (Rs2Bank.getBankLiveEpoch() <= 0) {
             // An already-open bank may predate this plugin's live cache.
@@ -302,11 +309,15 @@ public class SmartFlipperPlugin extends Plugin {
         }
 
         int bankGp = Rs2Bank.count(995);
-        long targetFloat = Math.max(0L, (long) maxGpPerTrade() - currentInventoryGp);
-        int withdrawAmount = (int) Math.min((long) bankGp, Math.min(targetFloat, Integer.MAX_VALUE));
+        long amountNeeded = Math.max(0L, targetFloat - currentInventoryGp);
+        int withdrawAmount = (int) Math.min((long) bankGp, Math.min(amountNeeded, Integer.MAX_VALUE));
         if (withdrawAmount <= 0) {
-            scanStatus = "No GP available in inventory or bank";
-            return false;
+            Rs2Bank.closeBank();
+            reachedGrandExchange = false;
+            scanStatus = currentInventoryGp > 0
+                    ? "Bank empty; using available inventory GP"
+                    : "No GP available in inventory or bank";
+            return currentInventoryGp > 0;
         }
         if (!Rs2Bank.setWithdrawAsItem()) {
             scanStatus = "Could not set bank withdrawal to item mode";
