@@ -3,6 +3,9 @@ package net.runelite.client.plugins.microbot.smartflipper;
 import com.dkdkinin.smartflipper.market.BuyFillAccounting;
 import com.dkdkinin.smartflipper.market.FlipPlanBuilder;
 import com.dkdkinin.smartflipper.market.GrandExchangeTax;
+import com.dkdkinin.smartflipper.market.FiveMinuteSnapshot;
+import com.dkdkinin.smartflipper.market.OpportunityCalculator;
+import com.dkdkinin.smartflipper.market.PriceSnapshot;
 import com.dkdkinin.smartflipper.market.MarketScanner;
 import com.dkdkinin.smartflipper.market.OfferLifecycle;
 import com.dkdkinin.smartflipper.market.OfferRetryPolicy;
@@ -197,7 +200,7 @@ final class FlipExecutionCoordinator {
                                     "Buy retry was placed, but its lifecycle could not be initialized.");
                         }
                         if (!waitForOfferFillOrTimeout(retryPlacement.getSlot(), retryQuote.itemId(),
-                                false, retryQuantity, OfferRetryPolicy.FINAL_WAIT_SECONDS)
+                                false, retryQuantity, OfferRetryPolicy.BUY_RETRY_WAIT_SECONDS)
                                 || !retryLifecycle.requestBuyCancel(nextTimestamp(retryLifecycle))) {
                             retryLifecycle.requireRecovery();
                             return ExecutionResult.failed(Status.RECOVERY_REQUIRED,
@@ -253,7 +256,7 @@ final class FlipExecutionCoordinator {
         }
         long actualBuyCostPerItem = buyAccounting.averageUnitCostRoundedUp();
 
-        Opportunity freshSellQuote = freshOpportunity(initial.itemId());
+        Opportunity freshSellQuote = freshSellOpportunity(initial.itemName(), initial.itemId());
         if (freshSellQuote == null) {
             return inventoryHeld(lifecycle, buyCollection.getTransactedGp(),
                     "Items are safely collected, but no fresh sell quote passed the market filters.");
@@ -281,7 +284,7 @@ final class FlipExecutionCoordinator {
         }
 
         if (lifecycle.remainingInventory() > 0 && !stopRequested.get()) {
-            Opportunity retryQuote = freshOpportunity(initial.itemId());
+            Opportunity retryQuote = freshSellOpportunity(initial.itemName(), initial.itemId());
             if (retryQuote != null && !stopRequested.get()) {
                 OptionalLong adjusted = OfferRetryPolicy.sellRetryPrice(initial.itemName(),
                         firstSellPrice, actualBuyCostPerItem, retryAdjustmentPercent,
@@ -378,6 +381,28 @@ final class FlipExecutionCoordinator {
                     maxQuoteAgeSeconds, minimumVolume5m, minimumReturnPercent)
                     .scan(Long.MAX_VALUE, null, membersWorld);
             return fresh.stream().filter(item -> item.itemId() == itemId).findFirst().orElse(null);
+        } catch (IOException | InterruptedException failure) {
+            if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+            return null;
+        }
+    }
+
+    /**
+     * Selling already-owned stock must not depend on buy-side discovery filters
+     * such as the one-hour liquidity threshold or a fresh buy opportunity.
+     * Use fresh two-sided prices and current five-minute activity only.
+     */
+    private Opportunity freshSellOpportunity(String itemName, int itemId) {
+        try {
+            PriceSnapshot latest = priceClient.fetchLatest().get(itemId);
+            FiveMinuteSnapshot activity = priceClient.fetchFiveMinuteSnapshots().get(itemId);
+            if (latest == null || activity == null || activity.balancedVolume() < 1) {
+                return null;
+            }
+            PriceSnapshot conservative = activity.applyConservativeBounds(latest);
+            if (conservative == null) return null;
+            return OpportunityCalculator.calculate(itemName, conservative, Long.MAX_VALUE,
+                    activity.balancedVolume(), maxQuoteAgeSeconds, 1, 0.0d).orElse(null);
         } catch (IOException | InterruptedException failure) {
             if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
             return null;
