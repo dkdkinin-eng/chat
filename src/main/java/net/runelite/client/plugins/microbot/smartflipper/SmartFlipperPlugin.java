@@ -1441,9 +1441,6 @@ public class SmartFlipperPlugin extends Plugin {
                     }
                 }
             }
-        } catch (IOException markerFailure) {
-            pauseExecution("Could not persist the execution marker; refusing to continue automated execution.");
-            log.error("Smart Flipper could not persist its in-progress marker", markerFailure);
         } catch (RuntimeException failure) {
             pauseExecution("Unexpected execution error: " + failure.getMessage());
             log.error("Smart Flipper stopped automated execution after an unexpected error", failure);
