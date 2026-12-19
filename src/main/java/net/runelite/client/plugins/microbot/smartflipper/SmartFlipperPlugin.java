@@ -80,6 +80,7 @@ public class SmartFlipperPlugin extends Plugin {
     private final AtomicBoolean navigationInProgress = new AtomicBoolean(false);
     private volatile String navigationTarget = "";
     private volatile String navigationStatus = "Not started";
+    private volatile long navigationWorkerGeneration = -1L;
     @Inject
     private SmartFlipperScript script;
     private final AtomicBoolean marketScanInProgress = new AtomicBoolean(false);
@@ -92,6 +93,7 @@ public class SmartFlipperPlugin extends Plugin {
     private volatile long lastProcessedScanEpochMillis;
     private volatile long workflowErrorAtMillis;
     private final AtomicBoolean executionInProgress = new AtomicBoolean(false);
+    private volatile long executionWorkerGeneration = -1L;
     private final java.util.concurrent.ConcurrentHashMap<Integer, Long> noFillCooldownUntil =
             new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<Integer, Long> pendingSellRetryAfterMillis =
@@ -524,24 +526,35 @@ public class SmartFlipperPlugin extends Plugin {
             return;
         }
         if (!navigationInProgress.compareAndSet(false, true)) return;
+        final long workerGeneration = sessionGeneration;
+        navigationWorkerGeneration = workerGeneration;
         navigationTarget = targetName;
         navigationStatus = "Walking to " + targetName;
         try {
             navigationExecutor.submit(() -> {
                 try {
                     WalkerState result = Rs2Walker.walkWithState(target, arrivalDistance);
-                    navigationStatus = result == WalkerState.ARRIVED
-                            ? "Arrived at " + targetName
-                            : targetName + " route " + result + ": " + Rs2Walker.getLastUnreachableReason();
+                    if (workerGeneration == sessionGeneration
+                            && navigationWorkerGeneration == workerGeneration) {
+                        navigationStatus = result == WalkerState.ARRIVED
+                                ? "Arrived at " + targetName
+                                : targetName + " route " + result + ": " + Rs2Walker.getLastUnreachableReason();
+                    }
                 } catch (RuntimeException failure) {
-                    navigationStatus = targetName + " navigation error: " + failure.getMessage();
+                    if (workerGeneration == sessionGeneration) {
+                        navigationStatus = targetName + " navigation error: " + failure.getMessage();
+                    }
                     log.warn("Smart Flipper {} navigation failed", targetName, failure);
                 } finally {
-                    navigationInProgress.set(false);
+                    if (navigationWorkerGeneration == workerGeneration) {
+                        navigationInProgress.set(false);
+                        navigationWorkerGeneration = -1L;
+                    }
                 }
             });
         } catch (RuntimeException rejected) {
             navigationInProgress.set(false);
+            navigationWorkerGeneration = -1L;
             navigationStatus = targetName + " navigation could not be queued";
             log.warn("Smart Flipper could not queue {} navigation", targetName, rejected);
         }
@@ -1258,16 +1271,19 @@ public class SmartFlipperPlugin extends Plugin {
             if (executionExecutor == null || executionExecutor.isShutdown()) {
                 throw new IllegalStateException("Trade executor is not available");
             }
-            executionExecutor.submit(() -> executePlan(planToExecute, executionBudget));
+            final long workerGeneration = sessionGeneration;
+            executionWorkerGeneration = workerGeneration;
+            executionExecutor.submit(() -> executePlan(planToExecute, executionBudget, workerGeneration));
             scanStatus = "Buy candidate queued: " + planToExecute.opportunity().itemName();
         } catch (RuntimeException rejected) {
             executionInProgress.set(false);
+            executionWorkerGeneration = -1L;
             scanStatus = "Could not queue automated trade: " + rejected.getMessage();
             log.error("Smart Flipper could not queue live execution", rejected);
         }
     }
 
-    private void executePlan(FlipPlanBuilder.Plan selectedPlan, long budget) {
+    private void executePlan(FlipPlanBuilder.Plan selectedPlan, long budget, long workerGeneration) {
         FlipExecutionCoordinator coordinator = executionCoordinator;
         ExecutionHistoryWriter executionHistory = executionHistoryWriter;
         try {
@@ -1345,7 +1361,10 @@ public class SmartFlipperPlugin extends Plugin {
             pauseExecution("Unexpected execution error: " + failure.getMessage());
             log.error("Smart Flipper stopped automated execution after an unexpected error", failure);
         } finally {
-            executionInProgress.set(false);
+            if (executionWorkerGeneration == workerGeneration) {
+                executionInProgress.set(false);
+                executionWorkerGeneration = -1L;
+            }
         }
     }
 
@@ -1557,6 +1576,7 @@ public class SmartFlipperPlugin extends Plugin {
             script.shutdown();
         }
         if (executionCoordinator != null) executionCoordinator.requestStop();
+        long shutdownGeneration = sessionGeneration;
         sessionGeneration++; // invalidate any market result still completing during shutdown
         boolean scannerStopped = true;
         if (scannerExecutor != null) {
@@ -1568,7 +1588,12 @@ public class SmartFlipperPlugin extends Plugin {
             navigationExecutor.shutdownNow();
             boolean navigationStopped = awaitWorkerTermination(navigationExecutor, 5);
             navigationExecutor = null;
-            if (navigationStopped && !navigationInProgress.get()) {
+            if (navigationStopped && navigationWorkerGeneration == shutdownGeneration) {
+                navigationInProgress.set(false);
+                navigationWorkerGeneration = -1L;
+                navigationTarget = "";
+                navigationStatus = "Stopped";
+            } else if (!navigationInProgress.get()) {
                 navigationTarget = "";
                 navigationStatus = "Stopped";
             }
@@ -1580,10 +1605,10 @@ public class SmartFlipperPlugin extends Plugin {
             executionExecutor.shutdownNow();
             boolean tradeStopped = awaitWorkerTermination(executionExecutor, 5);
             executionExecutor = null;
-            if (tradeStopped && executionInProgress.get()
-                    && (inProgressFlagPath == null || !Files.exists(inProgressFlagPath))) {
+            if (tradeStopped && executionWorkerGeneration == shutdownGeneration) {
                 // A queued task may have been removed before it wrote its marker.
                 executionInProgress.set(false);
+                executionWorkerGeneration = -1L;
             } else if (!tradeStopped && executionInProgress.get()) {
                 pauseExecution("Previous trade worker has not stopped yet; recovery will wait for it.");
             }
