@@ -92,6 +92,9 @@ public class SmartFlipperPlugin extends Plugin {
     private volatile boolean reachedGrandExchange;
     private volatile boolean executionPaused;
     private volatile boolean geSnapshotValid;
+    // Check the bank once per login. An empty bank must not send the player
+    // into an endless bank <-> GE loop; available inventory GP remains usable.
+    private volatile boolean bankrollCheckComplete;
     private volatile long foreignOfferCount;
     private volatile long mismatchedOfferCount;
     private Path recoveryFlagPath;
@@ -181,6 +184,10 @@ public class SmartFlipperPlugin extends Plugin {
                     return;
                 }
                 currentInventoryGp = inventoryGp.get();
+                // Discovery must be constrained by cash actually in the inventory,
+                // not the selected tier ceiling. Execution still reserves its own
+                // conservative percentage of this balance.
+                scanBudget = Math.min(scanBudget, currentInventoryGp);
                 if (currentInventoryGp <= 0) {
                     opportunities = List.of();
                     scanStatus = "No GP available after bankroll check";
@@ -239,6 +246,7 @@ public class SmartFlipperPlugin extends Plugin {
     private boolean ensureWorkingBankroll() {
         if (!Microbot.isLoggedIn()) {
             loggedInSinceMillis = 0;
+            bankrollCheckComplete = false;
             scanStatus = "Waiting for login";
             return false;
         }
@@ -263,8 +271,18 @@ public class SmartFlipperPlugin extends Plugin {
             return false;
         }
         currentInventoryGp = inventory.get();
+        if (currentInventoryGp <= 0) bankrollCheckComplete = false;
+        if (bankrollCheckComplete) {
+            scanStatus = currentInventoryGp > 0
+                    ? "Using available inventory GP: " + currentInventoryGp
+                    : "No inventory GP; bank check already completed";
+            return currentInventoryGp > 0;
+        }
         long targetFloat = maxGpPerTrade();
-        if (currentInventoryGp >= targetFloat) return true;
+        if (currentInventoryGp >= targetFloat) {
+            bankrollCheckComplete = true;
+            return true;
+        }
 
         // A detail/setup page is returned to the overview without touching offers.
         if (Rs2GrandExchange.isOfferScreenOpen() || net.runelite.client.plugins.microbot.util.widget.Rs2Widget.isWidgetVisible(net.runelite.api.gameval.InterfaceID.GeOffers.SETUP)) {
@@ -283,12 +301,14 @@ public class SmartFlipperPlugin extends Plugin {
                     scanStatus = currentInventoryGp > 0
                             ? "Bank route unavailable; using inventory GP"
                             : "Travelling to Grand Exchange bank";
+                    if (currentInventoryGp > 0) bankrollCheckComplete = true;
                     return currentInventoryGp > 0;
                 }
             } else {
                 scanStatus = currentInventoryGp > 0
                         ? "Bank route unavailable; using inventory GP"
                         : "Travelling to Grand Exchange bank";
+                if (currentInventoryGp > 0) bankrollCheckComplete = true;
                 return currentInventoryGp > 0;
             }
         }
@@ -298,6 +318,7 @@ public class SmartFlipperPlugin extends Plugin {
             scanStatus = currentInventoryGp > 0
                     ? "Bank not ready; using inventory GP"
                     : "Bank not ready; will retry";
+            if (currentInventoryGp > 0) bankrollCheckComplete = true;
             return currentInventoryGp > 0;
         }
         if (Rs2Bank.getBankLiveEpoch() <= 0) {
@@ -315,6 +336,7 @@ public class SmartFlipperPlugin extends Plugin {
         if (withdrawAmount <= 0) {
             Rs2Bank.closeBank();
             reachedGrandExchange = false;
+            bankrollCheckComplete = true;
             scanStatus = currentInventoryGp > 0
                     ? "Bank empty; using available inventory GP"
                     : "No GP available in inventory or bank";
@@ -336,6 +358,7 @@ public class SmartFlipperPlugin extends Plugin {
             return false;
         }
         currentInventoryGp = after.get();
+        bankrollCheckComplete = true;
         if (!Rs2Bank.closeBank()) {
             scanStatus = "GP withdrawn, but bank did not close; waiting";
             return false;
@@ -682,7 +705,8 @@ public class SmartFlipperPlugin extends Plugin {
     List<String> getGeSlotLines() {
         GrandExchangeReadOnlyGateway gateway = geGateway;
         if (gateway == null || gateway.getLastSnapshot().isEmpty()) {
-            return List.of("Waiting for GE slot snapshot");
+            return List.of("GE snapshot unavailable: "
+                    + (gateway == null ? "gateway not initialized" : gateway.getLastSnapshotDiagnostic()));
         }
         List<String> lines = new java.util.ArrayList<>(8);
         for (GrandExchangeReadOnlyGateway.SlotSnapshot slot : gateway.getLastSnapshot()) {
@@ -753,6 +777,7 @@ public class SmartFlipperPlugin extends Plugin {
         lastBankWalkAttemptMillis = 0;
         lastOpenAttemptMillis = 0;
         loggedInSinceMillis = 0;
+        bankrollCheckComplete = false;
         geOverviewSinceMillis = 0;
         reachedGrandExchange = false;
         geSnapshotValid = false;
