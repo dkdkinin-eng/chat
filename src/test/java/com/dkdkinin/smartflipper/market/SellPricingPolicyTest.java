@@ -38,6 +38,12 @@ class SellPricingPolicyTest {
     }
 
     @Test
+    void lastResortDoesNotUndercutTheFastSellReference() {
+        assertTrue(SellPricingPolicy.nextPrice(
+                "Feather", 70, 120, 2.0d, 1, 0, 80).isEmpty());
+    }
+
+    @Test
     void doesNotPretendToReduceBelowOneGp() {
         assertTrue(SellPricingPolicy.nextPrice(
                 "Feather", 1, 1, 2.0d, 1, 0, 1).isEmpty());
