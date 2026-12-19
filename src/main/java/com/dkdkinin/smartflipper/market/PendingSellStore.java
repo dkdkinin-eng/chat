@@ -37,7 +37,8 @@ public final class PendingSellStore {
             Set<Integer> items = new HashSet<>();
             List<PendingSellPosition> validated = new ArrayList<>(positions.size());
             for (PendingSellPosition position : positions) {
-                if (position == null || !slots.add(position.slot()) || !items.add(position.itemId())) {
+                if (position == null || !items.add(position.itemId())
+                        || (position.slot() >= 0 && !slots.add(position.slot()))) {
                     throw new IOException("Pending sell file contains duplicate or invalid positions.");
                 }
                 // Gson can populate fields without invoking constructors; rebuild
@@ -60,7 +61,8 @@ public final class PendingSellStore {
         Set<Integer> slots = new HashSet<>();
         Set<Integer> items = new HashSet<>();
         for (PendingSellPosition position : positions) {
-            if (position == null || !slots.add(position.slot()) || !items.add(position.itemId())) {
+            if (position == null || !items.add(position.itemId())
+                    || (position.slot() >= 0 && !slots.add(position.slot()))) {
                 throw new IOException("Refusing to persist duplicate or invalid pending sell positions.");
             }
         }
