@@ -4,6 +4,7 @@ import net.runelite.api.MenuAction;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.util.Global;
 import net.runelite.client.plugins.microbot.ScriptPauseController;
 import net.runelite.client.plugins.microbot.util.grandexchange.GrandExchangeSlots;
 import net.runelite.client.plugins.microbot.util.grandexchange.Rs2GrandExchange;
@@ -141,10 +142,8 @@ final class GrandExchangeOwnedOfferController {
                 Rs2GrandExchange.backToOverview();
             }
             if (attempt < 3) {
-                try {
-                    Thread.sleep(500L);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
+                Global.sleep(450, 650);
+                if (Thread.currentThread().isInterrupted()) {
                     return Result.failed("Collection recovery was interrupted; the owned offer remains tracked.");
                 }
             }
@@ -225,40 +224,39 @@ final class GrandExchangeOwnedOfferController {
 
     private boolean waitForTerminalState(int slot,
             com.dkdkinin.smartflipper.market.OwnedOfferLedger.OwnedOffer owned) {
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CANCEL_TIMEOUT_MILLIS);
-        while (System.nanoTime() < deadline) {
-            if (Thread.currentThread().isInterrupted() || !ScriptPauseController.awaitResume()
-                    || Thread.currentThread().isInterrupted()) return false;
+        java.util.concurrent.atomic.AtomicBoolean identityChanged =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        java.util.concurrent.atomic.AtomicBoolean stopped =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        boolean observed = Global.sleepUntil(() -> {
+            if (Thread.currentThread().isInterrupted() || !ScriptPauseController.awaitResume()) {
+                stopped.set(true);
+                return true;
+            }
             Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = gateway.snapshot();
-            if (snapshot.isPresent()) {
-                GrandExchangeReadOnlyGateway.SlotSnapshot current = snapshot.get().get(slot);
-                if (!matchesOwned(current, owned)) return false;
-                if (isTerminal(current.getState())) return true;
+            if (!snapshot.isPresent()) return false;
+            GrandExchangeReadOnlyGateway.SlotSnapshot current = snapshot.get().get(slot);
+            if (!matchesOwned(current, owned)) {
+                identityChanged.set(true);
+                return true;
             }
-            try {
-                Thread.sleep(POLL_INTERVAL_MILLIS);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                return false;
-            }
-        }
-        return false;
+            return isTerminal(current.getState());
+        }, (int) CANCEL_TIMEOUT_MILLIS);
+        return observed && !identityChanged.get() && !stopped.get();
     }
 
     private boolean waitForEmptySlot(int slot) {
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CANCEL_TIMEOUT_MILLIS);
-        while (System.nanoTime() < deadline) {
-            if (!ScriptPauseController.awaitResume()) return false;
-            Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = gateway.snapshot();
-            if (snapshot.isPresent() && !snapshot.get().get(slot).isOccupied()) return true;
-            try {
-                Thread.sleep(POLL_INTERVAL_MILLIS);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                return false;
+        java.util.concurrent.atomic.AtomicBoolean stopped =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        boolean emptied = Global.sleepUntil(() -> {
+            if (Thread.currentThread().isInterrupted() || !ScriptPauseController.awaitResume()) {
+                stopped.set(true);
+                return true;
             }
-        }
-        return false;
+            Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = gateway.snapshot();
+            return snapshot.isPresent() && !snapshot.get().get(slot).isOccupied();
+        }, (int) CANCEL_TIMEOUT_MILLIS);
+        return emptied && !stopped.get();
     }
 
     private Optional<Integer> inventoryGp() {
