@@ -79,6 +79,8 @@ public class SmartFlipperPlugin extends Plugin {
     private final AtomicBoolean executionInProgress = new AtomicBoolean(false);
     private final java.util.concurrent.ConcurrentHashMap<Integer, Long> noFillCooldownUntil =
             new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<Integer, Long> pendingSellRetryAfterMillis =
+            new java.util.concurrent.ConcurrentHashMap<>();
     private WikiPriceClient priceClient;
     private ScanHistoryWriter historyWriter;
     private ExecutionHistoryWriter executionHistoryWriter;
@@ -638,6 +640,9 @@ public class SmartFlipperPlugin extends Plugin {
         if (!snapshot.isPresent()) return false;
         long now = System.currentTimeMillis();
         for (PendingSellPosition position : book.snapshot()) {
+            Long retryAfter = pendingSellRetryAfterMillis.get(position.itemId());
+            if (retryAfter != null && retryAfter > now) continue;
+            if (retryAfter != null) pendingSellRetryAfterMillis.remove(position.itemId(), retryAfter);
             boolean due;
             if (position.slot() >= 0) {
                 if (position.slot() >= snapshot.get().size()) {
@@ -696,15 +701,19 @@ public class SmartFlipperPlugin extends Plugin {
                         return;
                     }
                     pendingSellStore.save(pendingSellBook.snapshot());
+                    pendingSellRetryAfterMillis.remove(position.itemId());
                     scanStatus = result.getMessage();
                     break;
                 case COMPLETED:
                     pendingSellBook.removeByItemId(position.itemId());
                     pendingSellStore.save(pendingSellBook.snapshot());
+                    pendingSellRetryAfterMillis.remove(position.itemId());
                     scanStatus = result.getMessage();
                     break;
                 case NOT_DUE:
                 case WAITING:
+                    pendingSellRetryAfterMillis.put(position.itemId(),
+                            System.currentTimeMillis() + 30_000L);
                     scanStatus = result.getMessage();
                     break;
                 case RECOVERY_REQUIRED:
