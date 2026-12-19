@@ -1,30 +1,96 @@
 # SmartFlipper
 
-An OSRS Grand Exchange scanner being developed as a Microbot plugin.
+An automated Old School RuneScape Grand Exchange flipping plugin for Microbot.
 
-## Current functionality
+## What it does
 
-- Reads public OSRS Wiki latest transaction prices, five-minute average prices and trade volume, and item mapping (including F2P and members' items).
-- Scans mapped F2P and members' items with a valid GE buy limit.
-- Rejects missing or stale instant-buy / instant-sell quotes and stale five-minute volume buckets.
-- Cross-checks latest transaction prices against five-minute averages, rounding the buy reference up and sell reference down to avoid optimistic spreads.
-- Uses the lower of instant-buy and instant-sell trade volume as a conservative liquidity filter, so one-sided spikes do not inflate liquidity.
-- Estimates net margin after GE tax and ranks candidates.
-- Includes tested buy-fill accounting that separates filled quantity from the unfilled remainder and calculates average acquisition cost from actual spend, rounding up conservatively.
-- Includes a tested, conservative bankroll-tier policy and a tax-aware capital-bounded flip planner.
-- Includes a one-shot execution coordinator: fresh quote check, bounded buy offer, one profitable buy reprice, actual-fill collection, after-tax profit-floor check, sell offer, and one bounded sell reprice.
-- Tracks partial fills, only manages session-owned offers, collects one slot at a time, verifies returned item quantities and actual inventory GP deltas, and pauses for manual recovery when state is ambiguous.
-- Displays conservative buy/sell references, net GP, ROI, two-sided five-minute volume, buy limit, and quote age in the Microbot overlay.
+- Discovers tradeable items from OSRS Wiki market data: latest trades, five-minute and one-hour prices/volume, and item mapping.
+- Filters stale quotes, weak or one-sided liquidity, missing mappings, invalid buy limits, and estimates after-tax profit.
+- Uses a single **Progressive** capital mode. Per-item order size scales with available GP, the item buy limit, and the current bankroll allocation policy.
+- Checks inventory GP and, when needed, the live GE bank balance. It can withdraw working capital automatically.
+- Navigates to the GE, waits for a confirmed overview, audits the complete eight-slot state, and submits only when a verified free slot is available.
+- Tracks actual buy fills, partial fills, average acquisition cost, sell positions, collected GP, and resting sell offers.
+- Supports multiple independent pending sells while keeping buy/sell GE interaction serialized through one trade worker.
+- Continues market discovery while the GE is opening and while an offer is active; it does not let scanning manipulate the active offer.
+- Displays scanner status, candidate data, GE slot state, and pending sells in the compact Microbot overlay.
 
-**Live trading is opt-in and OFF by default.** The plugin waits for login, walks to the Grand Exchange, and opens the overview before scanning. When live trading is explicitly enabled, it can place, cancel, and collect real GE offers using GP in inventory; it does not yet withdraw from the bank. Avoid manually changing GE offers, inventory items, or GP while a flip is running. It executes one flip per scan cycle and pauses if items remain unsold or recovery is required. Market prices are indicative, not guaranteed fills or profits. The Wiki's `low` is the latest instant-sell transaction and `high` is the latest instant-buy transaction; these are historical prints, not live order-book bid/ask quotes. The API's five-minute endpoint provides timestamped average prices and aggregate trade volume, not a live queue or depth feed. The displayed low-to-high spread is only a passive-flip hypothesis. Real fills depend on queue position, competing offers, and later market flow.
+**Automated trading is active by default. There is no separate live-trading switch.** The plugin can place, cancel, and collect real GE offers once its safety checks pass. Use it only on an account and with GP you are prepared to risk, and monitor the first in-game run. Market prices are historical observations, not live order-book depth or guaranteed fills.
+
+The engine handles one buy transaction at a time. Once the buy is collected and its sell position is safely registered, the next buy can proceed while earlier sell offers remain resting. If an offer or inventory state cannot be proven, automation pauses rather than guessing.
+
+## Workflow architecture
+
+The top-level workflow is a Guice-injected Microbot `StateMachineScript` with explicit states for:
+
+1. Login and session readiness
+2. Bankroll preparation
+3. GE navigation and interface readiness
+4. Full GE slot audit
+5. Market discovery
+6. Candidate evaluation and order scheduling
+7. Active-trade monitoring
+8. Recovery
+
+Market-data HTTP requests, full-route navigation fallback, and the serialized trade worker use separate executors. The state machine remains responsive while scanning and while long-distance routes are being resolved. Game-state and widget reads are performed on the Microbot client thread; NPC discovery uses Microbot's Queryable cache; normal walking uses one-step walker calls with a full-route fallback for transports.
+
+The exact Microbot client dependency is pinned to **2.6.74**. Do not assume APIs from the development branch exist in the released client JAR.
+
+## Progressive capital mode
+
+The settings panel intentionally exposes only one setting: **Capital mode: Progressive**.
+
+The internal allocation policy scales by available GP:
+
+| Available GP | Order budget allocation | Initial offer wait | Concurrent offer policy |
+|---:|---:|---:|---:|
+| Under 1,000 | 100% | 8 seconds | 1 |
+| 1,000–9,999 | 70% | 7 seconds | 2 |
+| 10,000–99,999 | 50% | 6 seconds | 3 |
+| 100,000+ | 35% | 6 seconds | 5 |
+
+The planner also respects the item's GE buy limit, price bounds, tax, and minimum net-profit floor. Actual buy execution remains serialized; resting sell offers can occupy separate slots while the next buy is prepared.
+
+## Bankroll and withdrawal safety
+
+- Inventory GP is read from a fresh client-thread snapshot.
+- The bank balance is used only after the bank interface is open and Microbot reports a fresh live bank snapshot.
+- A withdrawal marker is persisted before a withdrawal request. The plugin waits for the expected inventory balance and will not blindly repeat an uncertain withdrawal.
+- If the withdrawal result remains ambiguous or the plugin restarts mid-withdrawal, automation pauses for manual inspection.
+- If the bank route is unavailable but inventory GP exists, the confirmed inventory float can still be used.
+
+## Grand Exchange safety
+
+- Read the complete eight-slot GE snapshot before execution; accessible slots depend on the current world.
+- Unknown or pre-existing offers are foreign. The plugin never adopts, cancels, collects, or modifies them.
+- Ownership is registered only after a fresh before/after snapshot proves the exact item, side, quantity, price, and slot.
+- Before every cancellation, collection, retry, or sell action, re-check the exact owned slot.
+- Use slot-specific collection only. Never use collect-all or cancel-all.
+- Confirm a slot is empty from a fresh snapshot before releasing ownership.
+- If the snapshot is incomplete, a slot identity changes, or an offer cannot be reconciled, pause for recovery rather than guessing.
+
+## Recovery and persistent data
+
+Data is stored under `~/.microbot/smartflipper/`:
+
+- `pending-sells.json` stores independent sell positions and their accounting state.
+- `recovery-required.flag` records a manual recovery requirement.
+- `execution-in-progress.flag` detects interruption during a trade.
+- `bank-withdrawal-pending.flag` detects interruption during a bank withdrawal.
+- Daily scan and execution CSV files preserve market observations and actual outcomes separately.
+
+After a restart, unknown offers are not adopted. If a recovery marker exists, inspect the GE, inventory, and bank before manually clearing recovery data and restarting.
+
+## Market-data limitations
+
+OSRS Wiki `latest` values are the latest transaction prints, not current bid/ask quotes. The five-minute and one-hour endpoints provide aggregate prices and volume, not queue position or depth. A displayed spread is only a candidate estimate. Realized results depend on competing offers, queue position, later market flow, GE tax, and the actual quantity filled.
+
+The scanner uses quote-age, liquidity, and profitability checks, but those checks cannot guarantee a fill or profit. A low-volume item can remain unfilled or move against the offer.
 
 ## Requirements
 
-- JDK 17 to run modern Gradle; the plugin is compiled to Java 11 bytecode for Microbot compatibility
+- Microbot client 2.6.74
+- JDK 17 for Gradle; the plugin is emitted as Java 11 bytecode
 - Gradle 8.7 or newer
-- Microbot client 2.6.74 or newer (the compile dependency defaults to 2.6.74)
-
-If compiling against another client release, pass `-PmicrobotClientVersion=VERSION`.
 
 ## Build
 
@@ -32,48 +98,10 @@ If compiling against another client release, pass `-PmicrobotClientVersion=VERSI
 gradle clean test build
 ```
 
-The plugin JAR is created under `build/libs/SmartFlipper-0.1.1.jar`.
+The plugin JAR is created under `build/libs/SmartFlipper-0.2.0.jar`.
 
-## Microbot settings
+To compile against a different published Microbot release, pass `-PmicrobotClientVersion=VERSION` and verify that exact API before using the JAR.
 
-The settings panel is intentionally limited to two controls:
+## Release verification
 
-- **Capital mode:** Low GP (starter accounts, under 10k), Medium GP (10k–99,999), or High GP (100k+). Low GP is the default.
-- **Enable live trading:** one safety switch, OFF by default. Leave it off while checking navigation and market scanning.
-
-All scan filters, timing, quote-age limits, liquidity thresholds, profit floors, and per-trade bankroll caps are built into the selected mode and are not exposed as extra settings. The mode caps each trade at 9,999 GP (Low), 99,999 GP (Medium), or the available inventory bankroll (High).
-
-## Scan history
-
-When enabled, Smart Flipper appends the top 20 candidates from each successful scan to a daily CSV file under `~/.microbot/smartflipper/`. The rows record observed market snapshots and estimates only; they are not actual or simulated fills.
-
-## Live trading safety and limits
-
-- Live trading must be enabled explicitly in plugin settings. It is disabled by default.
-- The plugin will not scan or start a live flip until it has confirmed the GE overview is open. It also refuses live execution when the slot snapshot is invalid or foreign/mismatched offers are present.
-- Only offers registered after Microbot confirms submission are considered plugin-owned. Unknown offers are never adopted or modified.
-- Buy and sell waits are bounded. Each side can be repriced at most once, and only if a fresh quote still preserves the minimum after-tax profit.
-- Partial buy fills are collected and sized from actual spend. Partial sell fills return the unsold items; if any remain after the single retry, trading pauses.
-- Sell proceeds are measured from the actual GP increase after slot-specific collection. The offer's raw transaction counter is not treated as take-home GP.
-- Actual execution outcomes are saved as `~/.microbot/smartflipper/executions-YYYY-MM-DD.csv`, separate from indicative scan snapshots.
-- A recovery pause is persisted at `~/.microbot/smartflipper/recovery-required.flag`. An `execution-in-progress.flag` is written before any offer so a crash is also detected on restart. Inspect the GE and inventory manually before deleting both files and restarting the plugin.
-- Live mode uses inventory coins only, with a per-trade cap determined by the selected capital mode. Bank withdrawals are not implemented yet.
-- Automation can carry account risk and may be restricted by Jagex rules. Check the current game rules before enabling it.
-
-The scanner's market prices remain indicative, not guaranteed fills or profits. The Wiki's `low` is the latest instant-sell transaction and `high` is the latest instant-buy transaction; these are historical prints, not live order-book bid/ask quotes. The five-minute endpoint provides timestamped average prices and aggregate trade volume, not live queue depth.
-
-## Grand Exchange slot audit
-
-The slot-audit component reads the live eight-slot Grand Exchange state through Microbot's client thread and displays occupied/free counts in the overlay. The audit itself never places, cancels, or collects offers. If the client is logged out, the slot view is unavailable; an incomplete or contradictory client snapshot is rejected rather than treated as empty. Live execution uses separate guarded adapters only when the opt-in setting is enabled.
-
-The slot audit also reconciles a session-local ownership ledger: matching offers remain plugin-owned, empty slots release ownership only after a complete snapshot, mismatched slots are flagged for recovery, and occupied slots not registered by this plugin are treated as foreign. On restart the ledger starts empty, so pre-existing offers are never adopted or modified.
-
-Offer placement verification is also implemented as a pure tested component: it compares complete before/after eight-slot snapshots, requires exactly one new offer with the expected item, side, quantity and price, rejects changes to existing offers, and only then registers ownership. It does not submit offers itself.
-
-Guarded Microbot adapters now cover explicit buy/sell submission and owned-slot cancellation/collection. Submission requires an already-open GE overview and verifies the before/after slot snapshots before registering ownership. Cancellation verifies ledger identity, aborts only that slot, collects only that slot (never `collectAll`), then checks the slot is empty and the expected item quantity reached inventory. The adapters are used by the one-shot execution coordinator when live trading is explicitly enabled. They remain disabled by default.
-
-Collection verification accounts for both noted and unnoted inventory variants, because Microbot may choose the GE's "Collect-notes" option for multi-item collections.
-
-Sell accounting commits realized GP only after collection is confirmed: the controller measures the inventory coin delta, and the lifecycle records that net amount rather than assuming the offer's raw transaction counter equals take-home proceeds.
-
-The flip-plan builder combines the conservative capital tiers with item buy limits, integer-safe GE prices/quantities, estimated tax, and a minimum net-profit floor before the coordinator can place any offer.
+A successful CI build verifies compilation and unit tests, not in-game behaviour. Before increasing trading exposure, monitor a run through login, bank check/withdrawal, GE navigation, slot audit, one buy fill or partial fill, exact-slot collection, sell placement, and restart recovery.
