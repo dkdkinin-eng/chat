@@ -131,9 +131,11 @@ final class FlipExecutionCoordinator {
             return ExecutionResult.failed(Status.FAILED, buyPlacement.getMessage());
         }
 
-        if (!waitSeconds(plan.initialWaitSeconds())) {
+        if (!waitForOfferFillOrTimeout(buyPlacement.getSlot(), initial.itemId(), false,
+                buyQuantity, plan.initialWaitSeconds())) {
             lifecycle.requireRecovery();
-            return ExecutionResult.failed(Status.RECOVERY_REQUIRED, "Interrupted while waiting on the buy offer.");
+            return ExecutionResult.failed(Status.RECOVERY_REQUIRED,
+                    "Buy offer identity changed or monitoring was interrupted; inspect the GE.");
         }
         if (!lifecycle.requestBuyCancel(nextTimestamp(lifecycle))) {
             lifecycle.requireRecovery();
@@ -202,7 +204,8 @@ final class FlipExecutionCoordinator {
                             return new ExecutionResult(Status.NO_FILL, 0, 0, 0, 0, 0,
                                     "Buy retry was rejected before clicking; no offer was placed.");
                         }
-                        if (!waitSeconds(OfferRetryPolicy.FINAL_WAIT_SECONDS)
+                        if (!waitForOfferFillOrTimeout(retryPlacement.getSlot(), retryQuote.itemId(),
+                                false, retryQuantity, OfferRetryPolicy.FINAL_WAIT_SECONDS)
                                 || !retryLifecycle.requestBuyCancel(nextTimestamp(retryLifecycle))) {
                             retryLifecycle.requireRecovery();
                             return ExecutionResult.failed(Status.RECOVERY_REQUIRED,
@@ -350,8 +353,9 @@ final class FlipExecutionCoordinator {
         if (!lifecycle.startSell(placement.getSlot(), nextTimestamp(lifecycle))) {
             return BatchResult.failed("Could not register the sell offer in the lifecycle.");
         }
-        if (!waitSeconds(waitSeconds)) {
-            return BatchResult.failed("Interrupted while waiting on the sell offer.");
+        if (!waitForOfferFillOrTimeout(placement.getSlot(), itemId, true,
+                quantity, waitSeconds)) {
+            return BatchResult.failed("Sell offer identity changed or monitoring was interrupted; inspect the GE.");
         }
         if (!lifecycle.requestSellCancel(nextTimestamp(lifecycle))) {
             return BatchResult.failed("Could not transition sell offer to cancellation.");
@@ -401,14 +405,43 @@ final class FlipExecutionCoordinator {
         return -1;
     }
 
-    private boolean waitSeconds(int seconds) {
-        try {
-            TimeUnit.SECONDS.sleep(Math.max(1, seconds));
-            return true;
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            return false;
+    /**
+     * Monitor an exact newly placed offer and move on as soon as it is fully
+     * filled. Partially filled offers retain their normal maximum wait window.
+     * Any slot identity change fails closed so we never cancel an unrelated offer.
+     */
+    private boolean waitForOfferFillOrTimeout(int slot, int itemId, boolean selling,
+                                               long requestedQuantity, int maximumWaitSeconds) {
+        if (slot < 0 || slot > 7 || itemId <= 0 || requestedQuantity <= 0) return false;
+        long deadline = System.nanoTime()
+                + TimeUnit.SECONDS.toNanos(Math.max(1, maximumWaitSeconds));
+        while (System.nanoTime() < deadline) {
+            Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = gateway.snapshot();
+            if (snapshot.isPresent()) {
+                GrandExchangeReadOnlyGateway.SlotSnapshot offer = snapshot.get().get(slot);
+                if (!offer.isOccupied() || offer.getItemId() != itemId
+                        || offer.isSelling() != selling
+                        || offer.getTotalQuantity() != requestedQuantity) {
+                    return false;
+                }
+                if (offer.getFilledQuantity() >= requestedQuantity
+                        || isTerminalOfferState(offer.getState())) {
+                    return true;
+                }
+            }
+            try {
+                TimeUnit.MILLISECONDS.sleep(250);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
         }
+        return true;
+    }
+
+    private boolean isTerminalOfferState(String state) {
+        return "BOUGHT".equals(state) || "SOLD".equals(state)
+                || "CANCELLED_BUY".equals(state) || "CANCELLED_SELL".equals(state);
     }
 
     private long nextTimestamp(OfferLifecycle lifecycle) {
