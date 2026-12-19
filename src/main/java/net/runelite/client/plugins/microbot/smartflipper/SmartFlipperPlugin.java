@@ -580,7 +580,7 @@ public class SmartFlipperPlugin extends Plugin {
         if (navigationExecutor != null) {
             List<Runnable> cancelled = navigationExecutor.shutdownNow();
             navigationExecutor = null;
-            if (!cancelled.isEmpty() && navigationWorkerGeneration == generation) {
+            if (!cancelled.isEmpty()) {
                 navigationInProgress.set(false);
                 navigationWorkerGeneration = -1L;
             }
@@ -620,6 +620,10 @@ public class SmartFlipperPlugin extends Plugin {
                     if (navigationWorkerGeneration == workerGeneration) {
                         navigationInProgress.set(false);
                         navigationWorkerGeneration = -1L;
+                        if (workerGeneration != sessionGeneration) {
+                            navigationTarget = "";
+                            navigationStatus = "Stopped after session change";
+                        }
                     }
                 }
             });
