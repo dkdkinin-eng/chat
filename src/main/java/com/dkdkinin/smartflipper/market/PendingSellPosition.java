@@ -25,8 +25,14 @@ public final class PendingSellPosition {
         if (slot < 0 || slot > 7) throw new IllegalArgumentException("slot must be 0..7");
         if (itemId <= 0) throw new IllegalArgumentException("itemId must be positive");
         if (itemName == null || itemName.trim().isEmpty()) throw new IllegalArgumentException("itemName is required");
+        long reconciledQuantity;
+        try {
+            reconciledQuantity = Math.addExact(remainingQuantity, cumulativeSoldQuantity);
+        } catch (ArithmeticException overflow) {
+            throw new IllegalArgumentException("quantity accounting overflow", overflow);
+        }
         if (remainingQuantity <= 0 || originalBoughtQuantity <= 0
-                || remainingQuantity + cumulativeSoldQuantity != originalBoughtQuantity) {
+                || reconciledQuantity != originalBoughtQuantity) {
             throw new IllegalArgumentException("remaining and sold quantities must reconcile to original buy");
         }
         if (totalBuyCostGp <= 0 || actualBuyCostPerItem <= 0
