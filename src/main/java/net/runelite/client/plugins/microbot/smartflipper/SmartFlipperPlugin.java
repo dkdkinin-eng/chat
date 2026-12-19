@@ -116,6 +116,7 @@ public class SmartFlipperPlugin extends Plugin {
     private volatile long lastWalkAttemptMillis;
     private volatile long lastBankWalkAttemptMillis;
     private volatile long lastBankOpenAttemptMillis;
+    private volatile long lastBankModeAttemptMillis;
     private volatile long lastPinAttemptMillis;
     private volatile long pendingBankWithdrawalStartGp;
     private volatile long pendingBankWithdrawalTargetGp;
@@ -275,6 +276,7 @@ public class SmartFlipperPlugin extends Plugin {
         lastWalkAttemptMillis = 0;
         lastBankWalkAttemptMillis = 0;
         lastBankOpenAttemptMillis = 0;
+        lastBankModeAttemptMillis = 0;
         lastPinAttemptMillis = 0;
         geSnapshotValid = false;
         lastGeAuditEpochMillis = 0;
@@ -689,20 +691,25 @@ public class SmartFlipperPlugin extends Plugin {
             }
         }
 
-        if (now - lastBankOpenAttemptMillis < 3_000L) {
-            scanStatus = "Waiting for bank interface confirmation";
+        if (!ui.bankOpen) {
+            if (now - lastBankOpenAttemptMillis < 3_000L) {
+                scanStatus = "Waiting for bank interface confirmation";
+                return false;
+            }
+            lastBankOpenAttemptMillis = now;
+            scanStatus = "Opening bank";
+            if (!Rs2Bank.openBank()) {
+                scanStatus = currentInventoryGp > 0
+                        ? "Bank not ready; using inventory GP"
+                        : "Bank not ready; will retry";
+                if (currentInventoryGp > 0) bankrollCheckComplete = true;
+                return currentInventoryGp > 0;
+            }
+            lastBankOpenAttemptMillis = 0;
+            scanStatus = "Bank opened; waiting for live bank snapshot";
             return false;
         }
-        lastBankOpenAttemptMillis = now;
-        scanStatus = "Opening bank and checking GP";
-        if (!Rs2Bank.openBank()) {
-            scanStatus = currentInventoryGp > 0
-                    ? "Bank not ready; using inventory GP"
-                    : "Bank not ready; will retry";
-            if (currentInventoryGp > 0) bankrollCheckComplete = true;
-            return currentInventoryGp > 0;
-        }
-        lastBankOpenAttemptMillis = 0;
+
         if (Rs2Bank.getBankLiveEpoch() <= 0) {
             // A missing bank-container snapshot must not trap a starter account
             // in a bank/GE loop when it already has usable inventory GP.
@@ -737,8 +744,16 @@ public class SmartFlipperPlugin extends Plugin {
                     : "No GP available in inventory or bank";
             return currentInventoryGp > 0;
         }
-        if (!Rs2Bank.setWithdrawAsItem()) {
-            scanStatus = "Could not set bank withdrawal to item mode";
+        if (!Rs2Bank.hasWithdrawAsItem()) {
+            if (now - lastBankModeAttemptMillis < 2_500L) {
+                scanStatus = "Waiting for item withdrawal mode";
+                return false;
+            }
+            lastBankModeAttemptMillis = now;
+            boolean modeSet = Rs2Bank.setWithdrawAsItem();
+            scanStatus = modeSet
+                    ? "Bank withdrawal mode set to items; verifying"
+                    : "Could not confirm item withdrawal mode; will recheck";
             return false;
         }
         pendingBankWithdrawalStartGp = currentInventoryGp;
@@ -1555,6 +1570,7 @@ public class SmartFlipperPlugin extends Plugin {
         lastWalkAttemptMillis = 0;
         lastBankWalkAttemptMillis = 0;
         lastBankOpenAttemptMillis = 0;
+        lastBankModeAttemptMillis = 0;
         lastOpenAttemptMillis = 0;
         pendingBankWithdrawalStartGp = 0;
         pendingBankWithdrawalTargetGp = 0;
