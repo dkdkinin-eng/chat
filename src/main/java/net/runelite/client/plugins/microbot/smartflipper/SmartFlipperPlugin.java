@@ -14,7 +14,6 @@ import com.dkdkinin.smartflipper.market.PendingSellStore;
 import com.dkdkinin.smartflipper.market.Opportunity;
 import com.dkdkinin.smartflipper.market.WikiPriceClient;
 import net.runelite.client.plugins.microbot.Microbot;
-import net.runelite.client.plugins.microbot.ScriptPauseController;
 import net.runelite.client.plugins.microbot.util.bank.Rs2Bank;
 import net.runelite.client.plugins.microbot.util.bank.enums.BankLocation;
 import net.runelite.client.plugins.microbot.util.grandexchange.Rs2GrandExchange;
@@ -31,8 +30,6 @@ import java.util.Optional;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -74,8 +71,17 @@ public class SmartFlipperPlugin extends Plugin {
     @Inject
     private SmartFlipperOverlay overlay;
 
-    private ScheduledExecutorService scannerExecutor;
+    private ExecutorService scannerExecutor;
     private ExecutorService executionExecutor;
+    private SmartFlipperScript script;
+    private final AtomicBoolean marketScanInProgress = new AtomicBoolean(false);
+    private volatile boolean marketScanCompleted = true;
+    private volatile boolean sessionReady;
+    private volatile boolean bankrollReadyForWorkflow;
+    private volatile boolean geReadyForWorkflow;
+    private volatile long lastGeAuditEpochMillis;
+    private volatile long lastProcessedScanEpochMillis;
+    private volatile long workflowErrorAtMillis;
     private final AtomicBoolean executionInProgress = new AtomicBoolean(false);
     private final java.util.concurrent.ConcurrentHashMap<Integer, Long> noFillCooldownUntil =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -94,7 +100,6 @@ public class SmartFlipperPlugin extends Plugin {
     private PendingSellStore pendingSellStore;
     private volatile String geSlotStatus = "Not checked";
     private volatile long currentInventoryGp;
-    private ScheduledFuture<?> scanTask;
     private volatile List<Opportunity> opportunities = List.of();
     private volatile String scanStatus = "Waiting for first scan";
     private volatile long lastScanEpochMillis;
@@ -174,152 +179,250 @@ public class SmartFlipperPlugin extends Plugin {
             thread.setDaemon(true);
             return thread;
         });
-        scannerExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
+        scannerExecutor = Executors.newSingleThreadExecutor(r -> {
             Thread thread = new Thread(r, "SmartFlipper-MarketScanner");
             thread.setDaemon(true);
             return thread;
         });
-        scheduleScanner();
+        script = new SmartFlipperScript(this);
+        script.run();
         if (executionPaused) {
             log.warn("Automated trading paused: recovery flag exists at {}", recoveryFlagPath);
         }
         log.info("Smart Flipper started. Progressive automated GE trading is active.");
     }
 
-    private void scheduleScanner() {
-        if (scannerExecutor == null || scannerExecutor.isShutdown()) return;
-        if (scanTask != null) scanTask.cancel(false);
-        // Poll client/navigation state frequently; actual market scans remain throttled.
-        scanTask = scannerExecutor.scheduleWithFixedDelay(
-                this::scanSafely, 5, 5, TimeUnit.SECONDS);
+    void setWorkflowStatus(String status) {
+        scanStatus = status == null ? "" : status;
     }
 
-    private void scanSafely() {
-        // This plugin owns custom scheduled executors rather than Microbot's
-        // Script loop, so it must explicitly honor the client's global pause.
-        if (ScriptPauseController.isPaused()) {
-            scanStatus = "Paused by client; waiting to resume";
+    boolean isSessionReady() { return sessionReady; }
+    boolean isBankrollReady() { return bankrollReadyForWorkflow; }
+    boolean isGeReady() { return geReadyForWorkflow; }
+    boolean isExecutionPaused() { return executionPaused; }
+    boolean isExecutionInProgress() { return executionInProgress.get(); }
+    boolean isMarketScanInProgress() { return marketScanInProgress.get(); }
+    boolean isMarketScanComplete() { return marketScanCompleted && !marketScanInProgress.get(); }
+
+    boolean isMarketScanDue() {
+        return lastMarketScanEpochMillis <= 0
+                || System.currentTimeMillis() - lastMarketScanEpochMillis
+                    >= Math.max(15, SCAN_INTERVAL_SECONDS) * 1000L;
+    }
+
+    boolean hasUnprocessedMarketData() {
+        return lastScanEpochMillis > 0 && lastScanEpochMillis > lastProcessedScanEpochMillis;
+    }
+
+    boolean isWorkflowErrorCooldownElapsed() {
+        return workflowErrorAtMillis > 0
+                && System.currentTimeMillis() - workflowErrorAtMillis >= 5_000L;
+    }
+
+    void refreshSessionReadySnapshot() {
+        if (Microbot.getClientThread() == null) {
+            sessionReady = false;
+            return;
+        }
+        Optional<Boolean> ready = Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            net.runelite.api.Client client = Microbot.getClient();
+            if (client == null || client.getGameState() != net.runelite.api.GameState.LOGGED_IN) {
+                return false;
+            }
+            net.runelite.api.Player player = client.getLocalPlayer();
+            return player != null && player.getWorldLocation() != null;
+        });
+        sessionReady = ready.orElse(false);
+    }
+
+    void onWorkflowWaitingForLogin() {
+        if (sessionReady) return;
+        loggedInSinceMillis = 0;
+        bankrollCheckComplete = false;
+        bankrollReadyForWorkflow = false;
+        geReadyForWorkflow = false;
+        reachedGrandExchange = false;
+        geOverviewSinceMillis = 0;
+        lastOpenAttemptMillis = 0;
+        lastWalkAttemptMillis = 0;
+        lastBankWalkAttemptMillis = 0;
+        geSnapshotValid = false;
+        lastGeAuditEpochMillis = 0;
+        lastMarketScanEpochMillis = 0;
+        lastScanEpochMillis = 0;
+        lastProcessedScanEpochMillis = 0;
+        opportunities = List.of();
+        scanStatus = "Waiting for login";
+    }
+
+    void prepareBankrollStep() {
+        if (!sessionReady || executionInProgress.get()) return;
+        boolean ready = ensureWorkingBankroll()
+                || (pendingSellBook != null && pendingSellBook.size() > 0);
+        bankrollReadyForWorkflow = ready;
+    }
+
+    void openGrandExchangeStep() {
+        if (!sessionReady || executionInProgress.get()) return;
+        geReadyForWorkflow = ensureGrandExchangeOpen();
+    }
+
+    void auditGrandExchangeStep() {
+        if (!sessionReady || !geReadyForWorkflow || executionInProgress.get()) return;
+        long now = System.currentTimeMillis();
+        if (now - lastGeAuditEpochMillis < 5_000L) return;
+        lastGeAuditEpochMillis = now;
+        updateGeSlotStatus();
+        maybeSchedulePendingSellMaintenance();
+    }
+
+    void startMarketScanStep() {
+        if (!sessionReady || marketScanInProgress.get()) return;
+        if (scannerExecutor == null || scannerExecutor.isShutdown()) {
+            scanStatus = "Market scanner is unavailable";
+            marketScanCompleted = true;
             return;
         }
         if (config == null) {
             opportunities = List.of();
             scanStatus = "Scanner paused in settings";
+            marketScanCompleted = true;
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        lastMarketScanEpochMillis = now;
+        boolean tradeActiveAtStart = executionInProgress.get();
+        long scanBudget = maxGpPerTrade();
+        if (!tradeActiveAtStart) {
+            if (Microbot.getClientThread() == null) {
+                scanStatus = "Waiting for inventory snapshot";
+                marketScanCompleted = true;
+                return;
+            }
+            Optional<Integer> inventoryGp = Microbot.getClientThread()
+                    .runOnClientThreadOptional(() -> Rs2Inventory.itemQuantity(995));
+            if (!inventoryGp.isPresent()) {
+                scanStatus = "Waiting for inventory snapshot";
+                marketScanCompleted = true;
+                return;
+            }
+            currentInventoryGp = inventoryGp.get();
+            scanBudget = Math.min(scanBudget, currentInventoryGp);
+            if (currentInventoryGp <= 0) {
+                opportunities = List.of();
+                scanStatus = pendingSellBook != null && pendingSellBook.size() > 0
+                        ? "No free GP; monitoring resting sell offers"
+                        : "No GP available after bankroll check";
+                marketScanCompleted = true;
+                return;
+            }
+        }
+
+        if (Microbot.getClientThread() == null) {
+            scanStatus = "Waiting for world-state snapshot";
+            marketScanCompleted = true;
+            return;
+        }
+        Optional<Boolean> membersWorldSnapshot = Microbot.getClientThread()
+                .runOnClientThreadOptional(() -> {
+                    net.runelite.api.Client client = Microbot.getClient();
+                    if (client == null || client.getWorldType() == null) return null;
+                    return client.getWorldType().contains(net.runelite.api.WorldType.MEMBERS);
+                });
+        if (!membersWorldSnapshot.isPresent()) {
+            scanStatus = "Waiting for world-state snapshot";
+            marketScanCompleted = true;
+            return;
+        }
+
+        final long budget = scanBudget;
+        final boolean membersWorld = membersWorldSnapshot.get();
+        marketScanCompleted = false;
+        if (!marketScanInProgress.compareAndSet(false, true)) {
+            marketScanCompleted = false;
             return;
         }
         try {
-            // The trade worker owns every GE/client interaction for the full
-            // buy -> collect -> sell -> collect lifecycle. While it is active,
-            // this worker may only refresh market data; it must not navigate,
-            // open/close GE interfaces, inspect slots, or submit another trade.
-            boolean tradeActiveAtStart = executionInProgress.get();
-            if (!tradeActiveAtStart && executionPaused && !attemptAutomaticRecovery()) {
-                return;
-            }
-            if (!tradeActiveAtStart) {
-                if (!Microbot.isLoggedIn()) {
-                    scanStatus = "Waiting for login";
-                    return;
-                }
-                boolean hasPendingSells = pendingSellBook != null && pendingSellBook.size() > 0;
-                if (!ensureWorkingBankroll() && !hasPendingSells) return;
-
-                // Market discovery does not depend on the GE widget being open.
-                // Keep scanning while navigation, interface loading, or a PIN
-                // prompt is being resolved; only slot inspection and execution
-                // require a confirmed GE overview.
-                boolean geReady = ensureGrandExchangeOpen();
-                if (geReady) {
-                    updateGeSlotStatus();
-                    // Sell maintenance must still run when every GP coin is deployed.
-                    if (maybeSchedulePendingSellMaintenance()) return;
-                } else {
-                    geSnapshotValid = false;
-                    geSlotStatus = "GE overview not ready; market scan continues";
-                }
-            }
-
-            // During an active trade the scanner is deliberately market-data-only:
-            // no inventory reads, GE snapshots, navigation, widgets, or client actions.
-            long scanBudget = maxGpPerTrade();
-            if (!tradeActiveAtStart) {
-                Optional<Integer> inventoryGp = Microbot.getClientThread()
-                        .runOnClientThreadOptional(() -> Rs2Inventory.itemQuantity(995));
-                if (!inventoryGp.isPresent()) {
-                    scanStatus = "Waiting for inventory snapshot";
-                    return;
-                }
-                currentInventoryGp = inventoryGp.get();
-                // Discovery must be constrained by cash actually in the inventory,
-                // not the selected tier ceiling. Execution still reserves its own
-                // conservative percentage of this balance.
-                scanBudget = Math.min(scanBudget, currentInventoryGp);
-                if (currentInventoryGp <= 0) {
-                    opportunities = List.of();
-                    scanStatus = pendingSellBook != null && pendingSellBook.size() > 0
-                            ? "No free GP; monitoring resting sell offers"
-                            : "No GP available after bankroll check";
-                    return;
-                }
-            }
-
-            long now = System.currentTimeMillis();
-            long scanIntervalMillis = Math.max(15, SCAN_INTERVAL_SECONDS) * 1000L;
-            if (lastMarketScanEpochMillis > 0
-                    && now - lastMarketScanEpochMillis < scanIntervalMillis) {
-                return;
-            }
-            lastMarketScanEpochMillis = now;
-
-            // The market API returns bulk data, so scan the complete mapped
-            // universe instead of missing profitable niche items outside a
-            // hand-maintained starter list. Membership is checked against the
-            // current world before any item can become a candidate.
-            if (Microbot.getClientThread() == null) {
-                scanStatus = "Waiting for world-state snapshot";
-                return;
-            }
-            Optional<Boolean> membersWorldSnapshot = Microbot.getClientThread()
-                    .runOnClientThreadOptional(() -> {
-                        net.runelite.api.Client client = Microbot.getClient();
-                        if (client == null || client.getWorldType() == null) return null;
-                        return client.getWorldType().contains(net.runelite.api.WorldType.MEMBERS);
-                    });
-            if (!membersWorldSnapshot.isPresent()) {
-                scanStatus = "Waiting for world-state snapshot";
-                return;
-            }
-            boolean membersWorld = membersWorldSnapshot.get();
-            MarketScanner scanner = new MarketScanner(
-                    priceClient,
-                    MAX_QUOTE_AGE_SECONDS,
-                    MINIMUM_VOLUME_5M,
-                    MINIMUM_RETURN_PERCENT,
-                    status -> {
-                        if (!executionInProgress.get()) scanStatus = status;
-                    });
-            List<Opportunity> found = scanner.scan(scanBudget, null, membersWorld);
-            opportunities = found;
-            lastScanEpochMillis = System.currentTimeMillis();
-            if (historyWriter != null) {
+            scannerExecutor.submit(() -> {
                 try {
-                    historyWriter.record(found, lastScanEpochMillis);
-                } catch (IOException historyFailure) {
-                    log.warn("Could not save Smart Flipper scan history: {}", historyFailure.getMessage());
+                    MarketScanner scanner = new MarketScanner(
+                            priceClient,
+                            MAX_QUOTE_AGE_SECONDS,
+                            MINIMUM_VOLUME_5M,
+                            MINIMUM_RETURN_PERCENT,
+                            status -> {
+                                if (!executionInProgress.get()) scanStatus = status;
+                            });
+                    List<Opportunity> found = scanner.scan(budget, null, membersWorld);
+                    opportunities = found;
+                    lastScanEpochMillis = System.currentTimeMillis();
+                    if (historyWriter != null) {
+                        try {
+                            historyWriter.record(found, lastScanEpochMillis);
+                        } catch (IOException historyFailure) {
+                            log.warn("Could not save Smart Flipper scan history: {}", historyFailure.getMessage());
+                        }
+                    }
+                    if (!executionInProgress.get()) {
+                        scanStatus = found.isEmpty()
+                                ? "No profitable items in the current market scan"
+                                : found.size() + " candidate items";
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    opportunities = List.of();
+                    scanStatus = "Market scan interrupted";
+                } catch (IOException | RuntimeException failure) {
+                    opportunities = List.of();
+                    scanStatus = "Market data unavailable: " + failure.getMessage();
+                    log.warn("Smart Flipper market scan failed: {}", failure.getMessage());
+                } finally {
+                    marketScanCompleted = true;
+                    marketScanInProgress.set(false);
                 }
-            }
-            if (!executionInProgress.get()) {
-                if (!found.isEmpty()) scanStatus = found.size() + " candidate items";
-                maybeExecute(found);
-            }
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            opportunities = List.of();
-            scanStatus = "Scan interrupted";
-        } catch (IOException | RuntimeException failure) {
-            opportunities = List.of();
-            scanStatus = "Market data unavailable: " + failure.getMessage();
-            log.warn("Smart Flipper market scan failed: {}", failure.getMessage());
+            });
+        } catch (RuntimeException rejected) {
+            marketScanCompleted = true;
+            marketScanInProgress.set(false);
+            scanStatus = "Could not queue market scan: " + rejected.getMessage();
+            log.error("Smart Flipper could not queue market scan", rejected);
         }
+    }
+
+    void processCandidatesStep() {
+        if (!sessionReady || executionInProgress.get()) return;
+        if (geReadyForWorkflow) {
+            maybeExecute(opportunities);
+            lastProcessedScanEpochMillis = lastScanEpochMillis;
+        } else {
+            scanStatus = "Market data ready; waiting for GE overview";
+        }
+    }
+
+    void waitForTradeStep() {
+        if (executionInProgress.get()) {
+            scanStatus = "Trade execution active; market discovery remains available";
+        }
+    }
+
+    void recoveryStep() {
+        if (!sessionReady) {
+            scanStatus = "Recovery waiting for login";
+            return;
+        }
+        attemptAutomaticRecovery();
+    }
+
+    void workflowErrorIdleStep() {
+        scanStatus = "Workflow error; waiting before safe retry";
+    }
+
+    void recordWorkflowError(String state, Exception error) {
+        workflowErrorAtMillis = System.currentTimeMillis();
+        scanStatus = "Workflow error in " + state + ": "
+                + (error == null ? "unknown error" : String.valueOf(error.getMessage()));
+        log.error("Smart Flipper workflow failed in state {}", state, error);
     }
 
     /**
@@ -1192,12 +1295,14 @@ public class SmartFlipperPlugin extends Plugin {
 
     @Override
     protected void shutDown() {
+        if (script != null) {
+            script.shutdown();
+            script = null;
+        }
         if (executionCoordinator != null) executionCoordinator.requestStop();
         if (scannerExecutor != null) {
-            if (scanTask != null) scanTask.cancel(true);
             scannerExecutor.shutdownNow();
             scannerExecutor = null;
-            scanTask = null;
         }
         if (executionExecutor != null) {
             // Interrupt a worker parked in the global manual-pause wait as well
@@ -1232,6 +1337,13 @@ public class SmartFlipperPlugin extends Plugin {
         foreignOfferCount = 0;
         mismatchedOfferCount = 0;
         pendingSellRetryAfterMillis.clear();
+        marketScanInProgress.set(false);
+        marketScanCompleted = true;
+        sessionReady = false;
+        bankrollReadyForWorkflow = false;
+        geReadyForWorkflow = false;
+        lastGeAuditEpochMillis = 0;
+        lastProcessedScanEpochMillis = 0;
         overlayManager.remove(overlay);
     }
 }
