@@ -931,11 +931,12 @@ public class SmartFlipperPlugin extends Plugin {
                             historyFailure.getMessage());
                 }
             }
-            if (result.getStatus() == FlipExecutionCoordinator.Status.RECOVERY_REQUIRED
+            if (executionPaused
+                    || result.getStatus() == FlipExecutionCoordinator.Status.RECOVERY_REQUIRED
                     || result.getStatus() == FlipExecutionCoordinator.Status.INVENTORY_HELD
                     || result.getStatus() == FlipExecutionCoordinator.Status.PARTIAL_UNSOLD
                     || result.getStatus() == FlipExecutionCoordinator.Status.PROFIT_FLOOR_BREACH) {
-                pauseExecution(result.getMessage());
+                if (!executionPaused) pauseExecution(result.getMessage());
             } else {
                 try {
                     Files.deleteIfExists(inProgressFlagPath);
