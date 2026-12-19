@@ -275,7 +275,7 @@ final class FlipExecutionCoordinator {
             PendingSellPosition held = new PendingSellPosition(-1, initial.itemId(),
                     initial.itemName(), buyCollection.getFilledQuantity(),
                     buyCollection.getFilledQuantity(), buyCollection.getTransactedGp(),
-                    actualBuyCostPerItem, 0, 0, 0, 0);
+                    actualBuyCostPerItem, 0, System.currentTimeMillis(), 0, 0);
             return ExecutionResult.pending(held, "Items collected; waiting for a fresh sell quote.");
         }
         long firstSellPrice = SellPricingPolicy.initialMidpoint(
@@ -370,7 +370,7 @@ final class FlipExecutionCoordinator {
         if (remaining == 0) return SellMaintenanceResult.completed("Sell fully collected; position closed.");
         Opportunity quote = freshSellOpportunity(position.itemName(), position.itemId());
         if (quote == null) {
-            PendingSellPosition held = position.reoffer(-1, 0, 0,
+            PendingSellPosition held = position.reoffer(-1, 0, System.currentTimeMillis(),
                     filledSinceLastCheck, netGpSinceLastCheck);
             return SellMaintenanceResult.updated(held,
                     "Remaining items safely collected; waiting for fresh sell-market data.");
@@ -382,7 +382,7 @@ final class FlipExecutionCoordinator {
                     quote.estimatedBuyPrice(), quote.estimatedSellPrice());
             if (availableGp > 0 && !safeSellPrice(position.itemName(), nextPrice,
                     position.actualBuyCostPerItem(), minimumNetProfitPerItem)) {
-                PendingSellPosition held = position.reoffer(-1, 0, 0,
+                PendingSellPosition held = position.reoffer(-1, 0, System.currentTimeMillis(),
                         filledSinceLastCheck, netGpSinceLastCheck);
                 return SellMaintenanceResult.updated(held,
                         "Fresh midpoint would breach profit protection; holding inventory.");
