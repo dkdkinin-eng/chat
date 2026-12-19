@@ -123,7 +123,7 @@ final class GrandExchangeOfferSubmitter {
             return PlacementResult.failed("GE ownership mismatch; refusing to place another offer.");
         }
 
-        int targetSlot = selectAvailableSlot(before, requestedSlot);
+        int targetSlot = selectAvailableSlot(before, requestedSlot, side);
         if (targetSlot < 0) {
             return PlacementResult.failed("No slot is simultaneously available in Microbot and the ownership snapshot.");
         }
@@ -204,7 +204,7 @@ final class GrandExchangeOfferSubmitter {
     }
 
     private int selectAvailableSlot(List<GrandExchangeReadOnlyGateway.SlotSnapshot> snapshot,
-                                    int preferredSlot) {
+                                    int preferredSlot, OwnedOfferLedger.Side side) {
         Optional<List<Integer>> nativeSlots = Microbot.getClientThread().runOnClientThreadOptional(() -> {
             GrandExchangeSlots[] available = Rs2GrandExchange.getAvailableSlots();
             List<Integer> slots = new ArrayList<>();
@@ -215,12 +215,19 @@ final class GrandExchangeOfferSubmitter {
             }
             return slots;
         });
-        if (!nativeSlots.isPresent()) return -1;
+        if (!nativeSlots.isPresent() || nativeSlots.get().isEmpty()) return -1;
 
-        // Microbot's native list is the primary source, but inspect every
-        // reported free slot. A stale/disagreeing first entry must not hide
-        // another genuinely empty slot later in the list.
-        for (int selected : nativeSlots.get()) {
+        // Microbot's BUY path accepts an explicit slot, so any confirmed free
+        // slot can be selected. Its SELL path does not use request.slot: it
+        // internally calls getAvailableSlot(), which always picks the FIRST
+        // native free slot. Keep our predicted SELL slot identical to that
+        // behavior; never skip it and accidentally verify a different slot.
+        List<Integer> candidates = nativeSlots.get();
+        if (side == OwnedOfferLedger.Side.SELL) {
+            candidates = candidates.subList(0, 1);
+        }
+
+        for (int selected : candidates) {
             if (preferredSlot >= 0 && selected != preferredSlot) continue;
             if (selected < 0 || selected >= snapshot.size()) continue;
             if (snapshot.get(selected).isOccupied()) continue;
