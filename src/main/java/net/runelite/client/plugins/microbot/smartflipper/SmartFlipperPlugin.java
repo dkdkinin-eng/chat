@@ -197,7 +197,7 @@ public class SmartFlipperPlugin extends Plugin {
     }
 
     void setWorkflowStatus(String status) {
-        scanStatus = status == null ? "" : status;
+        setScanStatus(status == null ? "" : status);
     }
 
     boolean isSessionReady() { return sessionReady; }
@@ -256,7 +256,7 @@ public class SmartFlipperPlugin extends Plugin {
         lastScanEpochMillis = 0;
         lastProcessedScanEpochMillis = 0;
         opportunities = List.of();
-        scanStatus = "Waiting for login";
+        setScanStatus("Waiting for login");
     }
 
     void prepareBankrollStep() {
@@ -285,13 +285,13 @@ public class SmartFlipperPlugin extends Plugin {
     void startMarketScanStep() {
         if (!sessionReady || marketScanInProgress.get()) return;
         if (scannerExecutor == null || scannerExecutor.isShutdown()) {
-            scanStatus = "Market scanner is unavailable";
+            setScanStatus("Market scanner is unavailable");
             marketScanCompleted = true;
             return;
         }
         if (config == null) {
             opportunities = List.of();
-            scanStatus = "Scanner paused in settings";
+            setScanStatus("Scanner paused in settings");
             marketScanCompleted = true;
             return;
         }
@@ -302,14 +302,14 @@ public class SmartFlipperPlugin extends Plugin {
         long scanBudget = maxGpPerTrade();
         if (!tradeActiveAtStart) {
             if (Microbot.getClientThread() == null) {
-                scanStatus = "Waiting for inventory snapshot";
+                setScanStatus("Waiting for inventory snapshot");
                 marketScanCompleted = true;
                 return;
             }
             Optional<Integer> inventoryGp = Microbot.getClientThread()
                     .runOnClientThreadOptional(() -> Rs2Inventory.itemQuantity(995));
             if (!inventoryGp.isPresent()) {
-                scanStatus = "Waiting for inventory snapshot";
+                setScanStatus("Waiting for inventory snapshot");
                 marketScanCompleted = true;
                 return;
             }
@@ -317,8 +317,8 @@ public class SmartFlipperPlugin extends Plugin {
             scanBudget = Math.min(scanBudget, currentInventoryGp);
             if (currentInventoryGp <= 0) {
                 opportunities = List.of();
-                scanStatus = pendingSellBook != null && pendingSellBook.size() > 0
-                        ? "No free GP; monitoring resting sell offers"
+                setScanStatus(pendingSellBook != null && pendingSellBook.size() > 0
+                        ? "No free GP); monitoring resting sell offers"
                         : "No GP available after bankroll check";
                 marketScanCompleted = true;
                 return;
@@ -326,7 +326,7 @@ public class SmartFlipperPlugin extends Plugin {
         }
 
         if (Microbot.getClientThread() == null) {
-            scanStatus = "Waiting for world-state snapshot";
+            setScanStatus("Waiting for world-state snapshot");
             marketScanCompleted = true;
             return;
         }
@@ -337,7 +337,7 @@ public class SmartFlipperPlugin extends Plugin {
                     return client.getWorldType().contains(net.runelite.api.WorldType.MEMBERS);
                 });
         if (!membersWorldSnapshot.isPresent()) {
-            scanStatus = "Waiting for world-state snapshot";
+            setScanStatus("Waiting for world-state snapshot");
             marketScanCompleted = true;
             return;
         }
@@ -358,7 +358,7 @@ public class SmartFlipperPlugin extends Plugin {
                             MINIMUM_VOLUME_5M,
                             MINIMUM_RETURN_PERCENT,
                             status -> {
-                                if (!executionInProgress.get()) scanStatus = status;
+                                if (!executionInProgress.get()) setScanStatus(status);
                             });
                     List<Opportunity> found = scanner.scan(budget, null, membersWorld);
                     opportunities = found;
@@ -371,17 +371,17 @@ public class SmartFlipperPlugin extends Plugin {
                         }
                     }
                     if (!executionInProgress.get()) {
-                        scanStatus = found.isEmpty()
+                        setScanStatus(found.isEmpty()
                                 ? "No profitable items in the current market scan"
-                                : found.size() + " candidate items";
+                                : found.size() + " candidate items");
                     }
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     opportunities = List.of();
-                    scanStatus = "Market scan interrupted";
+                    setScanStatus("Market scan interrupted");
                 } catch (IOException | RuntimeException failure) {
                     opportunities = List.of();
-                    scanStatus = "Market data unavailable: " + failure.getMessage();
+                    setScanStatus("Market data unavailable: " + failure.getMessage());
                     log.warn("Smart Flipper market scan failed: {}", failure.getMessage());
                 } finally {
                     marketScanCompleted = true;
@@ -391,7 +391,7 @@ public class SmartFlipperPlugin extends Plugin {
         } catch (RuntimeException rejected) {
             marketScanCompleted = true;
             marketScanInProgress.set(false);
-            scanStatus = "Could not queue market scan: " + rejected.getMessage();
+            setScanStatus("Could not queue market scan: " + rejected.getMessage());
             log.error("Smart Flipper could not queue market scan", rejected);
         }
     }
@@ -402,7 +402,7 @@ public class SmartFlipperPlugin extends Plugin {
         if (!geReadyForWorkflow || !ui.isPresent() || !ui.get().geOpen
                 || ui.get().geOfferScreen || ui.get().geSetupVisible) {
             geReadyForWorkflow = false;
-            scanStatus = "Market data ready; waiting for GE overview";
+            setScanStatus("Market data ready); waiting for GE overview";
             return;
         }
         maybeExecute(opportunities);
@@ -411,26 +411,26 @@ public class SmartFlipperPlugin extends Plugin {
 
     void waitForTradeStep() {
         if (executionInProgress.get()) {
-            scanStatus = "Trade execution active; market discovery remains available";
+            setScanStatus("Trade execution active); market discovery remains available";
         }
     }
 
     void recoveryStep() {
         if (!sessionReady) {
-            scanStatus = "Recovery waiting for login";
+            setScanStatus("Recovery waiting for login");
             return;
         }
         attemptAutomaticRecovery();
     }
 
     void workflowErrorIdleStep() {
-        scanStatus = "Workflow error; waiting before safe retry";
+        setScanStatus("Workflow error); waiting before safe retry";
     }
 
     void recordWorkflowError(String state, Exception error) {
         workflowErrorAtMillis = System.currentTimeMillis();
-        scanStatus = "Workflow error in " + state + ": "
-                + (error == null ? "unknown error" : String.valueOf(error.getMessage()));
+        setScanStatus("Workflow error in " + state + ": "
+                + (error == null ? "unknown error" : String.valueOf(error.getMessage())));
         log.error("Smart Flipper workflow failed in state {}", state, error);
     }
 
@@ -475,27 +475,27 @@ public class SmartFlipperPlugin extends Plugin {
         if (!Microbot.isLoggedIn()) {
             loggedInSinceMillis = 0;
             bankrollCheckComplete = false;
-            scanStatus = "Waiting for login";
+            setScanStatus("Waiting for login");
             return false;
         }
         long now = System.currentTimeMillis();
         if (loggedInSinceMillis == 0) {
             loggedInSinceMillis = now;
-            scanStatus = "Login detected; allowing client to settle";
+            setScanStatus("Login detected); allowing client to settle";
             return false;
         }
         if (now - loggedInSinceMillis < POST_LOGIN_SETTLE_MILLIS) {
-            scanStatus = "Waiting after login";
+            setScanStatus("Waiting after login");
             return false;
         }
         if (Microbot.getClientThread() == null) {
-            scanStatus = "Waiting for client";
+            setScanStatus("Waiting for client");
             return false;
         }
         Optional<Integer> inventory = Microbot.getClientThread()
                 .runOnClientThreadOptional(() -> Rs2Inventory.itemQuantity(995));
         if (!inventory.isPresent()) {
-            scanStatus = "Waiting for inventory snapshot";
+            setScanStatus("Waiting for inventory snapshot");
             return false;
         }
         currentInventoryGp = inventory.get();
@@ -503,9 +503,9 @@ public class SmartFlipperPlugin extends Plugin {
         // current inventory balance. Resetting this at 0 GP caused an empty
         // bank to be reopened every five seconds forever.
         if (bankrollCheckComplete) {
-            scanStatus = currentInventoryGp > 0
+            setScanStatus(currentInventoryGp > 0
                     ? "Using available inventory GP: " + currentInventoryGp
-                    : "No inventory GP; bank check already completed";
+                    : "No inventory GP); bank check already completed";
             return currentInventoryGp > 0;
         }
         long targetFloat = maxGpPerTrade();
@@ -516,7 +516,7 @@ public class SmartFlipperPlugin extends Plugin {
 
         Optional<UiSnapshot> uiSnapshot = readUiSnapshot();
         if (!uiSnapshot.isPresent()) {
-            scanStatus = "Waiting for bank/GE interface snapshot";
+            setScanStatus("Waiting for bank/GE interface snapshot");
             return false;
         }
         UiSnapshot ui = uiSnapshot.get();
@@ -524,12 +524,12 @@ public class SmartFlipperPlugin extends Plugin {
         // Leave any GE detail page before travelling to the bank.
         if (ui.geOfferScreen || ui.geSetupVisible) {
             Rs2GrandExchange.backToOverview();
-            scanStatus = "Returning to GE overview before bank access";
+            setScanStatus("Returning to GE overview before bank access");
             return false;
         }
         if (ui.geOpen) {
             Rs2GrandExchange.closeExchange();
-            scanStatus = "Closing GE before bank access";
+            setScanStatus("Closing GE before bank access");
             return false;
         }
 
@@ -537,27 +537,27 @@ public class SmartFlipperPlugin extends Plugin {
             WalkerState walkState = Rs2Walker.walkStep(
                     BankLocation.GRAND_EXCHANGE.getWorldPoint(), 4);
             if (walkState == WalkerState.UNREACHABLE || walkState == WalkerState.EXIT) {
-                scanStatus = currentInventoryGp > 0
-                        ? "Bank route unavailable; using inventory GP"
+                setScanStatus(currentInventoryGp > 0
+                        ? "Bank route unavailable); using inventory GP"
                         : "Bank route unavailable; waiting for a valid route";
                 if (currentInventoryGp > 0) bankrollCheckComplete = true;
                 return currentInventoryGp > 0;
             }
             if (walkState != WalkerState.ARRIVED) {
-                scanStatus = "Walking to Grand Exchange bank";
+                setScanStatus("Walking to Grand Exchange bank");
                 return false;
             }
         }
 
         if (now - lastBankOpenAttemptMillis < 3_000L) {
-            scanStatus = "Waiting for bank interface confirmation";
+            setScanStatus("Waiting for bank interface confirmation");
             return false;
         }
         lastBankOpenAttemptMillis = now;
-        scanStatus = "Opening bank and checking GP";
+        setScanStatus("Opening bank and checking GP");
         if (!Rs2Bank.openBank()) {
-            scanStatus = currentInventoryGp > 0
-                    ? "Bank not ready; using inventory GP"
+            setScanStatus(currentInventoryGp > 0
+                    ? "Bank not ready); using inventory GP"
                     : "Bank not ready; will retry";
             if (currentInventoryGp > 0) bankrollCheckComplete = true;
             return currentInventoryGp > 0;
@@ -567,18 +567,18 @@ public class SmartFlipperPlugin extends Plugin {
             // A missing bank-container snapshot must not trap a starter account
             // in a bank/GE loop when it already has usable inventory GP.
             if (!Rs2Bank.closeBank()) {
-                scanStatus = "Bank contents unavailable; waiting for bank to close";
+                setScanStatus("Bank contents unavailable); waiting for bank to close";
                 return false;
             }
             lastBankWalkAttemptMillis = 0;
             if (currentInventoryGp > 0) {
                 bankrollCheckComplete = true;
                 reachedGrandExchange = false;
-                scanStatus = "Bank contents unavailable; using inventory GP: "
+                setScanStatus("Bank contents unavailable); using inventory GP: "
                         + currentInventoryGp;
                 return true;
             }
-            scanStatus = "Waiting for live bank contents";
+            setScanStatus("Waiting for live bank contents");
             return false;
         }
 
@@ -587,41 +587,41 @@ public class SmartFlipperPlugin extends Plugin {
         int withdrawAmount = (int) Math.min((long) bankGp, Math.min(amountNeeded, Integer.MAX_VALUE));
         if (withdrawAmount <= 0) {
             if (!Rs2Bank.closeBank()) {
-                scanStatus = "Bank empty; waiting for bank to close";
+                setScanStatus("Bank empty); waiting for bank to close";
                 return false;
             }
             reachedGrandExchange = false;
             bankrollCheckComplete = true;
-            scanStatus = currentInventoryGp > 0
-                    ? "Bank empty; using available inventory GP"
+            setScanStatus(currentInventoryGp > 0
+                    ? "Bank empty); using available inventory GP"
                     : "No GP available in inventory or bank";
             return currentInventoryGp > 0;
         }
         if (!Rs2Bank.setWithdrawAsItem()) {
-            scanStatus = "Could not set bank withdrawal to item mode";
+            setScanStatus("Could not set bank withdrawal to item mode");
             return false;
         }
-        scanStatus = "Withdrawing " + withdrawAmount + " GP";
+        setScanStatus("Withdrawing " + withdrawAmount + " GP");
         if (!Rs2Bank.withdrawX(995, withdrawAmount)) {
-            scanStatus = "GP withdrawal failed; bank left open for inspection";
+            setScanStatus("GP withdrawal failed); bank left open for inspection";
             return false;
         }
         Optional<Integer> after = waitForInventoryGp(
                 currentInventoryGp + withdrawAmount, 2_500L);
         if (!after.isPresent()) {
-            scanStatus = "Waiting for GP withdrawal to appear in inventory";
+            setScanStatus("Waiting for GP withdrawal to appear in inventory");
             return false;
         }
         currentInventoryGp = after.get();
         if (!Rs2Bank.closeBank()) {
-            scanStatus = "GP withdrawn, but bank did not close; waiting";
+            setScanStatus("GP withdrawn, but bank did not close); waiting";
             return false;
         }
         bankrollCheckComplete = true;
         reachedGrandExchange = false;
         lastWalkAttemptMillis = 0;
         geOverviewSinceMillis = 0;
-        scanStatus = "Bankroll ready: " + currentInventoryGp + " GP";
+        setScanStatus("Bankroll ready: " + currentInventoryGp + " GP");
         return true;
     }
 
@@ -654,23 +654,23 @@ public class SmartFlipperPlugin extends Plugin {
             geOverviewSinceMillis = 0;
             lastOpenAttemptMillis = 0;
             geSnapshotValid = false;
-            scanStatus = "Waiting for login";
+            setScanStatus("Waiting for login");
             return false;
         }
 
         long now = System.currentTimeMillis();
         if (loggedInSinceMillis == 0) {
             loggedInSinceMillis = now;
-            scanStatus = "Login detected; allowing client to settle";
+            setScanStatus("Login detected); allowing client to settle";
             return false;
         }
         if (now - loggedInSinceMillis < POST_LOGIN_SETTLE_MILLIS) {
-            scanStatus = "Waiting after login";
+            setScanStatus("Waiting after login");
             return false;
         }
 
         if (Microbot.getClientThread() == null) {
-            scanStatus = "Waiting for client";
+            setScanStatus("Waiting for client");
             return false;
         }
 
@@ -682,7 +682,7 @@ public class SmartFlipperPlugin extends Plugin {
                             .distanceTo(BankLocation.GRAND_EXCHANGE.getWorldPoint());
                 });
         if (!distanceToGe.isPresent()) {
-            scanStatus = "Waiting for player location";
+            setScanStatus("Waiting for player location");
             return false;
         }
 
@@ -692,16 +692,16 @@ public class SmartFlipperPlugin extends Plugin {
             // Once the player has reached the GE, never pull them back after
             // they intentionally walk away. Wait for them to return manually.
             if (reachedGrandExchange) {
-                scanStatus = "Away from Grand Exchange; waiting for return";
+                setScanStatus("Away from Grand Exchange); waiting for return";
                 return false;
             }
 
             WalkerState walkState = Rs2Walker.walkStep(
                     BankLocation.GRAND_EXCHANGE.getWorldPoint(), GE_ARRIVAL_DISTANCE_TILES);
             if (walkState == WalkerState.UNREACHABLE || walkState == WalkerState.EXIT) {
-                scanStatus = "GE route unavailable: " + Rs2Walker.getLastUnreachableReason();
+                setScanStatus("GE route unavailable: " + Rs2Walker.getLastUnreachableReason());
             } else {
-                scanStatus = "Walking to Grand Exchange";
+                setScanStatus("Walking to Grand Exchange");
             }
             return false;
         }
@@ -709,23 +709,23 @@ public class SmartFlipperPlugin extends Plugin {
         reachedGrandExchange = true;
         Optional<UiSnapshot> uiSnapshot = readUiSnapshot();
         if (!uiSnapshot.isPresent()) {
-            scanStatus = "Waiting for GE interface state";
+            setScanStatus("Waiting for GE interface state");
             return false;
         }
         UiSnapshot ui = uiSnapshot.get();
         if (ui.geOfferScreen || ui.geSetupVisible) {
             geOverviewSinceMillis = 0;
-            scanStatus = "Returning to Grand Exchange overview";
+            setScanStatus("Returning to Grand Exchange overview");
             Rs2GrandExchange.backToOverview();
             return false;
         }
         if (ui.geOpen) {
             if (geOverviewSinceMillis == 0) geOverviewSinceMillis = now;
             if (now - geOverviewSinceMillis < POST_GE_OPEN_SETTLE_MILLIS) {
-                scanStatus = "Grand Exchange opened; waiting for interface to settle";
+                setScanStatus("Grand Exchange opened); waiting for interface to settle";
                 return false;
             }
-            scanStatus = "Grand Exchange overview ready";
+            setScanStatus("Grand Exchange overview ready");
             return true;
         }
         geOverviewSinceMillis = 0;
@@ -736,20 +736,20 @@ public class SmartFlipperPlugin extends Plugin {
         // the overlay explains that manual PIN entry is required.
         if (ui.bankPinVisible) {
             boolean pinHandled = Rs2Bank.handleBankPin();
-            scanStatus = pinHandled
-                    ? "Bank PIN submitted; waiting for GE interface"
+            setScanStatus(pinHandled
+                    ? "Bank PIN submitted); waiting for GE interface"
                     : "Bank PIN required; enter it manually or configure the Microbot profile";
             return false;
         }
 
         if (now - lastOpenAttemptMillis < 10_000L) {
-            scanStatus = "Waiting for GE interface confirmation";
+            setScanStatus("Waiting for GE interface confirmation");
             return false;
         }
         lastOpenAttemptMillis = now;
         if (Rs2Inventory.isItemSelected()) {
             Microbot.getMouse().click();
-            scanStatus = "Clearing selected item before opening GE";
+            setScanStatus("Clearing selected item before opening GE");
             return false;
         }
 
@@ -757,12 +757,12 @@ public class SmartFlipperPlugin extends Plugin {
                 .withName("Grand Exchange Clerk")
                 .nearestOnClientThread();
         if (clerk == null) {
-            scanStatus = "Waiting for a nearby Grand Exchange Clerk";
+            setScanStatus("Waiting for a nearby Grand Exchange Clerk");
             return false;
         }
         boolean interacted = clerk.interact("exchange");
-        scanStatus = interacted
-                ? "GE clerk interacted; waiting for interface confirmation"
+        setScanStatus(interacted
+                ? "GE clerk interacted); waiting for interface confirmation"
                 : "GE clerk interaction failed; opening will retry";
         return false;
     }
@@ -847,7 +847,7 @@ public class SmartFlipperPlugin extends Plugin {
         if (!snapshot.isPresent()) {
             geSnapshotValid = false;
             geSlotStatus = gateway.getLastSnapshotDiagnostic();
-            scanStatus = "Waiting for a fresh GE snapshot before sell maintenance.";
+            setScanStatus("Waiting for a fresh GE snapshot before sell maintenance.");
             return true;
         }
         long now = System.currentTimeMillis();
@@ -883,11 +883,11 @@ public class SmartFlipperPlugin extends Plugin {
             try {
                 if (executionExecutor == null || executionExecutor.isShutdown()) {
                     executionInProgress.set(false);
-                    scanStatus = "Sell maintenance executor is unavailable.";
+                    setScanStatus("Sell maintenance executor is unavailable.");
                     return false;
                 }
                 executionExecutor.submit(() -> maintainPendingSell(position));
-                scanStatus = "Checking resting sell: " + position.itemName();
+                setScanStatus("Checking resting sell: " + position.itemName());
                 return true;
             } catch (RuntimeException rejected) {
                 executionInProgress.set(false);
@@ -942,19 +942,19 @@ public class SmartFlipperPlugin extends Plugin {
                     }
                     pendingSellStore.save(pendingSellBook.snapshot());
                     pendingSellRetryAfterMillis.remove(position.itemId());
-                    scanStatus = result.getMessage();
+                    setScanStatus(result.getMessage());
                     break;
                 case COMPLETED:
                     pendingSellBook.removeByItemId(position.itemId());
                     pendingSellStore.save(pendingSellBook.snapshot());
                     pendingSellRetryAfterMillis.remove(position.itemId());
-                    scanStatus = result.getMessage();
+                    setScanStatus(result.getMessage());
                     break;
                 case NOT_DUE:
                 case WAITING:
                     pendingSellRetryAfterMillis.put(position.itemId(),
                             System.currentTimeMillis() + 30_000L);
-                    scanStatus = result.getMessage();
+                    setScanStatus(result.getMessage());
                     break;
                 case RECOVERY_REQUIRED:
                     pauseExecution(result.getMessage());
@@ -982,15 +982,15 @@ public class SmartFlipperPlugin extends Plugin {
         FlipExecutionCoordinator coordinator = executionCoordinator;
         ExecutionHistoryWriter executionHistory = executionHistoryWriter;
         if (coordinator == null) {
-            scanStatus = "Automated trading unavailable: executor is not initialized";
+            setScanStatus("Automated trading unavailable: executor is not initialized");
             return;
         }
         if (executionPaused) {
-            scanStatus = "Automation paused: manual recovery required. See recovery-required.flag.";
+            setScanStatus("Automation paused: manual recovery required. See recovery-required.flag.");
             return;
         }
         if (!Microbot.isLoggedIn()) {
-            scanStatus = "Automated trading waiting for login.";
+            setScanStatus("Automated trading waiting for login.");
             return;
         }
         // Confirm the interface before evaluating a slot snapshot. A closed
@@ -998,30 +998,30 @@ public class SmartFlipperPlugin extends Plugin {
         Optional<UiSnapshot> ui = readUiSnapshot();
         if (!ui.isPresent() || !ui.get().geOpen || ui.get().geOfferScreen || ui.get().geSetupVisible) {
             geReadyForWorkflow = false;
-            scanStatus = "Market scan ready; waiting for the GE overview before placing an order.";
+            setScanStatus("Market scan ready); waiting for the GE overview before placing an order.";
             return;
         }
         // Foreign offers belong to the player, not this plugin. They occupy
         // their own slots but must not prevent use of other confirmed-empty slots.
         // An ownership mismatch on a slot we registered remains a hard stop.
         if (!geSnapshotValid || mismatchedOfferCount > 0) {
-            scanStatus = "Automated trading blocked by GE slot audit: " + geSlotStatus;
+            setScanStatus("Automated trading blocked by GE slot audit: " + geSlotStatus);
             return;
         }
         if (geGateway == null || geGateway.getLastSnapshot().stream()
                 .noneMatch(slot -> !slot.isOccupied() && slot.isAvailable())) {
-            scanStatus = "No empty GE slot; waiting for an offer to finish.";
+            setScanStatus("No empty GE slot); waiting for an offer to finish.";
             return;
         }
         if (Microbot.getClientThread() == null) {
-            scanStatus = "Client thread is not ready.";
+            setScanStatus("Client thread is not ready.");
             return;
         }
 
         Optional<Integer> inventoryGp = Microbot.getClientThread()
                 .runOnClientThreadOptional(() -> Rs2Inventory.itemQuantity(995));
         if (!inventoryGp.isPresent() || inventoryGp.get() <= 0) {
-            scanStatus = "Automated trading: no GP available in inventory.";
+            setScanStatus("Automated trading: no GP available in inventory.");
             return;
         }
         long budget = Math.min((long) inventoryGp.get(), maxGpPerTrade());
@@ -1057,8 +1057,8 @@ public class SmartFlipperPlugin extends Plugin {
             }
         }
         if (selectedPlan == null) {
-            scanStatus = coolingDownItems > 0
-                    ? "No-fill cooldown active for " + coolingDownItems + " item(s); waiting for other fundable candidates"
+            setScanStatus(coolingDownItems > 0
+                    ? "No-fill cooldown active for " + coolingDownItems + " item(s)); waiting for other fundable candidates"
                     : found.isEmpty()
                         ? "No profitable items in the current starter shortlist"
                         : "Candidates found, but none fit the available GP and profit limits";
@@ -1066,7 +1066,7 @@ public class SmartFlipperPlugin extends Plugin {
         }
 
         if (!executionInProgress.compareAndSet(false, true)) {
-            scanStatus = "Scanning market while the current flip is active";
+            setScanStatus("Scanning market while the current flip is active");
             return;
         }
         final FlipPlanBuilder.Plan planToExecute = selectedPlan;
@@ -1076,10 +1076,10 @@ public class SmartFlipperPlugin extends Plugin {
                 throw new IllegalStateException("Trade executor is not available");
             }
             executionExecutor.submit(() -> executePlan(planToExecute, executionBudget));
-            scanStatus = "Buy candidate queued: " + planToExecute.opportunity().itemName();
+            setScanStatus("Buy candidate queued: " + planToExecute.opportunity().itemName());
         } catch (RuntimeException rejected) {
             executionInProgress.set(false);
-            scanStatus = "Could not queue automated trade: " + rejected.getMessage();
+            setScanStatus("Could not queue automated trade: " + rejected.getMessage());
             log.error("Smart Flipper could not queue live execution", rejected);
         }
     }
@@ -1089,7 +1089,7 @@ public class SmartFlipperPlugin extends Plugin {
         ExecutionHistoryWriter executionHistory = executionHistoryWriter;
         try {
             if (inProgressFlagPath == null) {
-                scanStatus = "Execution marker path is missing.";
+                setScanStatus("Execution marker path is missing.");
                 return;
             }
             Path markerParent = inProgressFlagPath.getParent();
@@ -1100,13 +1100,13 @@ public class SmartFlipperPlugin extends Plugin {
                     StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
                     StandardOpenOption.WRITE);
 
-            scanStatus = "Submitting buy offer: " + selectedPlan.opportunity().itemName();
+            setScanStatus("Submitting buy offer: " + selectedPlan.opportunity().itemName());
             log.info("Smart Flipper submitting buy offer: item={} id={} quantity={} limitPrice={} budget={} GP",
                     selectedPlan.opportunity().itemName(), selectedPlan.opportunity().itemId(),
                     selectedPlan.quantity(), selectedPlan.opportunity().estimatedBuyPrice(), budget);
             FlipExecutionCoordinator.ExecutionResult result = coordinator.executeOne(
                     selectedPlan, MINIMUM_NET_PROFIT_PER_ITEM);
-            scanStatus = "Automated trade " + result.getStatus() + ": " + result.getMessage();
+            setScanStatus("Automated trade " + result.getStatus() + ": " + result.getMessage());
             if (result.getStatus() == FlipExecutionCoordinator.Status.SELL_PENDING) {
                 PendingSellPosition pending = result.getPendingSellPosition();
                 if (pending == null || pendingSellBook == null || pendingSellStore == null
@@ -1186,41 +1186,41 @@ public class SmartFlipperPlugin extends Plugin {
      */
     private boolean attemptAutomaticRecovery() {
         if (pendingSellBook != null && pendingSellBook.size() > 0) {
-            scanStatus = "Recovery paused: saved sell positions must be reconciled before any offer is touched.";
+            setScanStatus("Recovery paused: saved sell positions must be reconciled before any offer is touched.");
             return false;
         }
         com.dkdkinin.smartflipper.market.OwnedOfferLedger ledger = ownedOfferLedger;
         GrandExchangeOwnedOfferController controller = offerController;
         if (ledger == null || controller == null || ledger.size() == 0) {
-            scanStatus = "Recovery paused: no in-memory owned-offer record to verify. Inspect GE manually.";
+            setScanStatus("Recovery paused: no in-memory owned-offer record to verify. Inspect GE manually.");
             return false;
         }
         long now = System.currentTimeMillis();
         if (now - lastAutomaticRecoveryAttemptMillis < 15_000L) {
-            scanStatus = "Recovering owned GE offer; next safe check shortly";
+            setScanStatus("Recovering owned GE offer); next safe check shortly";
             return false;
         }
         lastAutomaticRecoveryAttemptMillis = now;
         if (!Microbot.isLoggedIn()) {
-            scanStatus = "Recovery waiting for login";
+            setScanStatus("Recovery waiting for login");
             return false;
         }
         if (!ensureGrandExchangeOpen()) {
-            scanStatus = "Recovery waiting for GE overview: " + scanStatus;
+            setScanStatus("Recovery waiting for GE overview: " + scanStatus);
             return false;
         }
         Optional<UiSnapshot> ui = readUiSnapshot();
         if (!ui.isPresent()) {
-            scanStatus = "Recovery waiting for GE interface snapshot";
+            setScanStatus("Recovery waiting for GE interface snapshot");
             return false;
         }
         if (ui.get().geOfferScreen || ui.get().geSetupVisible) {
             Rs2GrandExchange.backToOverview();
-            scanStatus = "Recovery returning to GE overview";
+            setScanStatus("Recovery returning to GE overview");
             return false;
         }
         if (geGateway == null || !geGateway.snapshot().isPresent()) {
-            scanStatus = "Recovery waiting for a fresh GE slot snapshot";
+            setScanStatus("Recovery waiting for a fresh GE slot snapshot");
             return false;
         }
 
@@ -1230,7 +1230,7 @@ public class SmartFlipperPlugin extends Plugin {
             GrandExchangeOwnedOfferController.Result recovered =
                     controller.cancelAndCollect(offer.slot(), offer.itemId(), offer.side());
             if (!recovered.isSuccess()) {
-                scanStatus = "Recovery retry: " + recovered.getMessage();
+                setScanStatus("Recovery retry: " + recovered.getMessage());
                 return false;
             }
             if (recovered.getFilledQuantity() > 0) {
@@ -1241,7 +1241,7 @@ public class SmartFlipperPlugin extends Plugin {
             }
         }
         if (ledger.size() != 0) {
-            scanStatus = "Recovery incomplete: an owned offer is still tracked";
+            setScanStatus("Recovery incomplete: an owned offer is still tracked");
             return false;
         }
         if (anyFilled) {
@@ -1258,14 +1258,14 @@ public class SmartFlipperPlugin extends Plugin {
             return false;
         }
         executionPaused = false;
-        scanStatus = "Recovery complete: owned offer cleared and GP/items reconciled";
+        setScanStatus("Recovery complete: owned offer cleared and GP/items reconciled");
         log.info("Smart Flipper automatically recovered and cleared its owned no-fill offer.");
         return true;
     }
 
     private void pauseExecution(String reason) {
         executionPaused = true;
-        scanStatus = "Automation paused for manual recovery: " + reason;
+        setScanStatus("Automation paused for manual recovery: " + reason);
         if (recoveryFlagPath != null) {
             try {
                 Path parent = recoveryFlagPath.getParent();
@@ -1388,7 +1388,7 @@ public class SmartFlipperPlugin extends Plugin {
         geSlotStatus = "Stopped";
         currentInventoryGp = 0;
         opportunities = List.of();
-        scanStatus = "Stopped";
+        setScanStatus("Stopped");
         lastScanEpochMillis = 0;
         lastMarketScanEpochMillis = 0;
         lastWalkAttemptMillis = 0;
