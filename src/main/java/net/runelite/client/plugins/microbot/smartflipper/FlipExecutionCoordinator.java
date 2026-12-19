@@ -348,6 +348,25 @@ final class FlipExecutionCoordinator {
             if (!terminal && System.currentTimeMillis() - position.sellPlacedAtMillis() < 30_000L) {
                 return SellMaintenanceResult.notDue();
             }
+            if (!terminal) {
+                Optional<Integer> currentGp = Microbot.getClientThread()
+                        .runOnClientThreadOptional(() -> net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory.itemQuantity(995));
+                if (!currentGp.isPresent()) {
+                    return SellMaintenanceResult.waiting("Waiting for free-GP snapshot before repricing.");
+                }
+                Opportunity currentQuote = freshSellOpportunity(position.itemName(), position.itemId());
+                if (currentQuote == null) {
+                    return SellMaintenanceResult.waiting("No fresh sell quote; leaving the resting offer untouched.");
+                }
+                long fastReference = Math.max(1L, currentQuote.estimatedBuyPrice() - 1L);
+                OptionalLong possibleReduction = SellPricingPolicy.nextPrice(position.itemName(),
+                        position.currentSellPrice(), position.actualBuyCostPerItem(),
+                        retryAdjustmentPercent, minimumNetProfitPerItem,
+                        currentGp.get(), fastReference);
+                if (currentGp.get() > 0 && !possibleReduction.isPresent()) {
+                    return SellMaintenanceResult.notDue();
+                }
+            }
             if (!awaitResumeOrStop()) {
                 return SellMaintenanceResult.waiting("Paused before sell maintenance; offer remains active.");
             }
@@ -379,8 +398,12 @@ final class FlipExecutionCoordinator {
 
         long nextPrice;
         if (position.currentSellPrice() <= 0) {
-            nextPrice = SellPricingPolicy.initialMidpoint(
-                    quote.estimatedBuyPrice(), quote.estimatedSellPrice());
+            if (availableGp <= 0) {
+                nextPrice = Math.max(1L, quote.estimatedBuyPrice() - 1L);
+            } else {
+                nextPrice = SellPricingPolicy.initialMidpoint(
+                        quote.estimatedBuyPrice(), quote.estimatedSellPrice());
+            }
             if (availableGp > 0 && !safeSellPrice(position.itemName(), nextPrice,
                     position.actualBuyCostPerItem(), minimumNetProfitPerItem)) {
                 PendingSellPosition held = position.reoffer(-1, 0, System.currentTimeMillis(),
