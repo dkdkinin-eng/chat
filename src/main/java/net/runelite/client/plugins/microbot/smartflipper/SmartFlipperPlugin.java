@@ -364,7 +364,6 @@ public class SmartFlipperPlugin extends Plugin {
         }
 
         long now = System.currentTimeMillis();
-        lastMarketScanEpochMillis = now;
         boolean tradeActiveAtStart = executionInProgress.get();
         long scanBudget = maxGpPerTrade();
         if (!tradeActiveAtStart) {
@@ -419,6 +418,10 @@ public class SmartFlipperPlugin extends Plugin {
             scanStatus = "Market price client is unavailable";
             return;
         }
+        // Only start the scan interval after all live client snapshots and
+        // scanner dependencies are ready. A temporary missing snapshot must
+        // not suppress the first real scan for another 15 seconds.
+        lastMarketScanEpochMillis = now;
         marketScanCompleted = false;
         if (!marketScanInProgress.compareAndSet(false, true)) {
             marketScanCompleted = false;
@@ -448,11 +451,9 @@ public class SmartFlipperPlugin extends Plugin {
                             log.warn("Could not save Smart Flipper scan history: {}", historyFailure.getMessage());
                         }
                     }
-                    if (!executionInProgress.get()) {
-                        scanStatus = found.isEmpty()
-                                ? "No profitable items in the current market scan"
-                                : found.size() + " candidate items";
-                    }
+                    // Keep the scanner's final rejection/eligibility counts visible.
+                    // Replacing them here with a generic empty-result message hid
+                    // the exact reason starter items were being rejected.
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     opportunities = List.of();
