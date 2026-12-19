@@ -1138,8 +1138,8 @@ public class SmartFlipperPlugin extends Plugin {
     protected void shutDown() {
         if (executionCoordinator != null) executionCoordinator.requestStop();
         if (scannerExecutor != null) {
-            if (scanTask != null) scanTask.cancel(false);
-            scannerExecutor.shutdown();
+            if (scanTask != null) scanTask.cancel(true);
+            scannerExecutor.shutdownNow();
             scannerExecutor = null;
             scanTask = null;
         }
