@@ -161,6 +161,10 @@ public class SmartFlipperPlugin extends Plugin {
             // this worker may only refresh market data; it must not navigate,
             // open/close GE interfaces, inspect slots, or submit another trade.
             boolean tradeActiveAtStart = executionInProgress.get();
+            if (!tradeActiveAtStart && executionPaused) {
+                scanStatus = "Live trading paused: manual recovery required. Inspect the GE and inventory.";
+                return;
+            }
             if (!tradeActiveAtStart) {
                 if (!ensureWorkingBankroll() || !ensureGrandExchangeOpen()) return;
                 updateGeSlotStatus();
