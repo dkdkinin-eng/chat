@@ -4,6 +4,7 @@ import net.runelite.api.MenuAction;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.ScriptPauseController;
 import net.runelite.client.plugins.microbot.util.grandexchange.GrandExchangeSlots;
 import net.runelite.client.plugins.microbot.util.grandexchange.Rs2GrandExchange;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
@@ -39,9 +40,12 @@ final class GrandExchangeOwnedOfferController {
 
     Result cancelAndCollect(int slot, int itemId,
                             com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side side) {
-        synchronized (ledger) {
-            return cancelAndCollectLocked(slot, itemId, side);
+        if (!ScriptPauseController.awaitResume()) {
+            return Result.failed("Paused or interrupted before managing the owned offer.");
         }
+        // Ledger methods synchronize their own short reads/writes. Do not hold
+        // the ledger monitor while waiting for the user to resume the client.
+        return cancelAndCollectLocked(slot, itemId, side);
     }
 
     private Result cancelAndCollectLocked(int slot, int itemId,
@@ -78,6 +82,9 @@ final class GrandExchangeOwnedOfferController {
         }
 
         if (isActive(before.getState())) {
+            if (!ScriptPauseController.awaitResume()) {
+                return Result.failed("Paused before aborting the owned offer; it remains tracked.");
+            }
             if (!abortSpecificSlot(slot)) {
                 return Result.failed("Could not safely invoke Abort offer on the owned slot.");
             }
@@ -118,6 +125,9 @@ final class GrandExchangeOwnedOfferController {
                 return Result.failed("Owned slot changed during collection recovery; refusing another click.");
             }
 
+            if (!ScriptPauseController.awaitResume()) {
+                return Result.failed("Paused before collecting the owned offer; it remains tracked.");
+            }
             boolean collectionStarted = Rs2GrandExchange.collectOffer(GrandExchangeSlots.values()[slot], false);
             if (collectionStarted && waitForEmptySlot(slot)) {
                 emptied = true;
@@ -216,6 +226,7 @@ final class GrandExchangeOwnedOfferController {
             com.dkdkinin.smartflipper.market.OwnedOfferLedger.OwnedOffer owned) {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CANCEL_TIMEOUT_MILLIS);
         while (System.nanoTime() < deadline) {
+            if (!ScriptPauseController.awaitResume()) return false;
             Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = gateway.snapshot();
             if (snapshot.isPresent()) {
                 GrandExchangeReadOnlyGateway.SlotSnapshot current = snapshot.get().get(slot);
@@ -235,6 +246,7 @@ final class GrandExchangeOwnedOfferController {
     private boolean waitForEmptySlot(int slot) {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CANCEL_TIMEOUT_MILLIS);
         while (System.nanoTime() < deadline) {
+            if (!ScriptPauseController.awaitResume()) return false;
             Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = gateway.snapshot();
             if (snapshot.isPresent() && !snapshot.get().get(slot).isOccupied()) return true;
             try {
