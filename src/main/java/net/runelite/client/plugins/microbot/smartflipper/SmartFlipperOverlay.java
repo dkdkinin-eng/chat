@@ -46,7 +46,11 @@ public class SmartFlipperOverlay extends OverlayPanel {
                 .build());
         panelComponent.getChildren().add(LineComponent.builder()
                 .left("Status")
-                .right(compact(plugin.getScanStatus(), 25))
+                .right(shortStatus(plugin.getScanStatus()))
+                .build());
+        panelComponent.getChildren().add(LineComponent.builder()
+                .left("GE slots")
+                .right(shortSlotStatus(plugin.getGeSlotStatus()))
                 .build());
         panelComponent.getChildren().add(LineComponent.builder()
                 .left("Inventory GP")
@@ -82,6 +86,27 @@ public class SmartFlipperOverlay extends OverlayPanel {
         setPreferredLocation(new Point(Math.max(0, bounds.x),
                 Math.max(0, bounds.y - size.height - 3)));
         return size;
+    }
+
+    private static String shortStatus(String value) {
+        if (value == null || value.isEmpty()) return "-";
+        if (value.startsWith("Live trading disabled")) return "Trading disabled";
+        if (value.startsWith("Live trading paused")) return "Recovery required";
+        if (value.contains("foreign/mismatched")) return "GE slots need review";
+        if (value.startsWith("Candidates found")) return "No fundable candidate";
+        if (value.startsWith("No profitable items")) return "No profitable items";
+        if (value.startsWith("GE did not open") || value.startsWith("GE closed")) return "Open GE manually";
+        if (value.startsWith("Opening Grand Exchange")) return "Opening GE";
+        if (value.startsWith("Submitting buy offer")) return "Submitting buy";
+        if (value.startsWith("Market data unavailable")) return "Market data error";
+        if (value.startsWith("Live trade ")) return "Trade: " + compact(value.substring(11), 14);
+        return compact(value, 20);
+    }
+
+    private static String shortSlotStatus(String value) {
+        if (value == null || value.isEmpty()) return "-";
+        int separator = value.indexOf(';');
+        return compact(separator >= 0 ? value.substring(0, separator) : value, 20);
     }
 
     private static String compact(String value, int maxLength) {
