@@ -4,6 +4,7 @@ import com.dkdkinin.smartflipper.market.Opportunity;
 import net.runelite.api.Client;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
+import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.ui.overlay.OverlayPanel;
 import net.runelite.client.ui.overlay.OverlayPosition;
 import net.runelite.client.ui.overlay.components.LineComponent;
@@ -87,14 +88,16 @@ public class SmartFlipperOverlay extends OverlayPanel {
         }
 
         Dimension size = super.render(graphics);
-        Widget chatbox = client.getWidget(InterfaceID.Chatbox.MES_LAYER);
-        if (chatbox == null || chatbox.isHidden()) {
-            return null;
-        }
-        Rectangle bounds = chatbox.getBounds();
-        if (bounds == null || bounds.isEmpty()) {
-            return null;
-        }
+        if (Microbot.getClientThread() == null) return null;
+        java.util.Optional<Rectangle> chatboxBounds = Microbot.getClientThread()
+                .runOnClientThreadOptional(() -> {
+                    Widget chatbox = client.getWidget(InterfaceID.Chatbox.MES_LAYER);
+                    if (chatbox == null || chatbox.isHidden()) return null;
+                    Rectangle bounds = chatbox.getBounds();
+                    return bounds == null || bounds.isEmpty() ? null : new Rectangle(bounds);
+                });
+        if (!chatboxBounds.isPresent()) return null;
+        Rectangle bounds = chatboxBounds.get();
         // Keep the compact panel just above the chatbox, aligned to its left edge.
         setPreferredLocation(new Point(Math.max(0, bounds.x),
                 Math.max(0, bounds.y - size.height - 3)));
