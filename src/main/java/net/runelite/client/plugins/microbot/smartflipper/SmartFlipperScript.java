@@ -1,6 +1,7 @@
 package net.runelite.client.plugins.microbot.smartflipper;
 
 import net.runelite.client.plugins.microbot.Microbot;
+import javax.inject.Inject;
 import net.runelite.client.plugins.microbot.statemachine.StateMachineScript;
 import net.runelite.client.plugins.microbot.statemachine.Transition;
 
@@ -18,6 +19,11 @@ import java.util.concurrent.TimeUnit;
 public final class SmartFlipperScript extends StateMachineScript<SmartFlipperScript.State> {
     private static final long LOOP_DELAY_MILLIS = 600L;
     private SmartFlipperPlugin plugin;
+
+    @Inject
+    public SmartFlipperScript() {
+        // Runtime plugin context is attached by SmartFlipperPlugin.startUp().
+    }
 
     enum State {
         WAITING_FOR_LOGIN,
