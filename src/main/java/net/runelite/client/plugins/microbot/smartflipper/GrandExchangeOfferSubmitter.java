@@ -232,7 +232,9 @@ final class GrandExchangeOfferSubmitter {
         // merely because the native list contained unusable entries.
         if (side == OwnedOfferLedger.Side.BUY) {
             Optional<List<Integer>> widgetSlots = Microbot.getClientThread().runOnClientThreadOptional(() -> {
-                int maxSlots = net.runelite.client.plugins.microbot.util.player.Rs2Player.isMember() ? 8 : 3;
+                int maxSlots = Microbot.getClient().getWorldType() != null
+                        && Microbot.getClient().getWorldType().contains(net.runelite.api.WorldType.MEMBERS)
+                        ? 8 : 3;
                 List<Integer> slots = new ArrayList<>();
                 for (int slot = 0; slot < maxSlots; slot++) {
                     Widget slotWidget = Rs2Widget.getWidget(InterfaceID.GE_OFFERS, 7 + slot);
