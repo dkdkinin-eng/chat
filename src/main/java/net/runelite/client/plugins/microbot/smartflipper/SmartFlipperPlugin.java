@@ -80,6 +80,7 @@ public class SmartFlipperPlugin extends Plugin {
     private final AtomicBoolean marketScanInProgress = new AtomicBoolean(false);
     private volatile boolean marketScanCompleted = true;
     private volatile boolean sessionReady;
+    private volatile long sessionGeneration;
     private volatile boolean bankrollReadyForWorkflow;
     private volatile boolean geReadyForWorkflow;
     private volatile long lastGeAuditEpochMillis;
@@ -245,7 +246,9 @@ public class SmartFlipperPlugin extends Plugin {
             net.runelite.api.Player player = client.getLocalPlayer();
             return player != null && player.getWorldLocation() != null;
         });
-        sessionReady = ready.orElse(false);
+        boolean nextReady = ready.orElse(false);
+        if (sessionReady && !nextReady) sessionGeneration++;
+        sessionReady = nextReady;
     }
 
     void onWorkflowWaitingForLogin() {
@@ -354,6 +357,7 @@ public class SmartFlipperPlugin extends Plugin {
 
         final long budget = scanBudget;
         final boolean membersWorld = membersWorldSnapshot.get();
+        final long scanSessionGeneration = sessionGeneration;
         marketScanCompleted = false;
         if (!marketScanInProgress.compareAndSet(false, true)) {
             marketScanCompleted = false;
@@ -371,6 +375,10 @@ public class SmartFlipperPlugin extends Plugin {
                                 if (!executionInProgress.get()) scanStatus = status;
                             });
                     List<Opportunity> found = scanner.scan(budget, null, membersWorld);
+                    if (scanSessionGeneration != sessionGeneration || !sessionReady) {
+                        scanStatus = "Discarded market results from an expired game session";
+                        return;
+                    }
                     opportunities = found;
                     lastScanEpochMillis = System.currentTimeMillis();
                     if (historyWriter != null) {
