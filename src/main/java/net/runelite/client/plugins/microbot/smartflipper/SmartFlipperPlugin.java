@@ -109,6 +109,7 @@ public class SmartFlipperPlugin extends Plugin {
     private volatile long lastMarketScanEpochMillis;
     private volatile long lastWalkAttemptMillis;
     private volatile long lastBankWalkAttemptMillis;
+    private volatile long lastBankOpenAttemptMillis;
     private volatile long lastOpenAttemptMillis;
     private volatile long loggedInSinceMillis;
     private volatile long geOverviewSinceMillis;
@@ -271,10 +272,12 @@ public class SmartFlipperPlugin extends Plugin {
     }
 
     void auditGrandExchangeStep() {
-        if (!sessionReady || !geReadyForWorkflow || executionInProgress.get()) return;
+        if (!sessionReady || executionInProgress.get()) return;
         long now = System.currentTimeMillis();
         if (now - lastGeAuditEpochMillis < 5_000L) return;
         lastGeAuditEpochMillis = now;
+        geReadyForWorkflow = ensureGrandExchangeOpen();
+        if (!geReadyForWorkflow) return;
         updateGeSlotStatus();
         maybeSchedulePendingSellMaintenance();
     }
@@ -395,12 +398,15 @@ public class SmartFlipperPlugin extends Plugin {
 
     void processCandidatesStep() {
         if (!sessionReady || executionInProgress.get()) return;
-        if (geReadyForWorkflow) {
-            maybeExecute(opportunities);
-            lastProcessedScanEpochMillis = lastScanEpochMillis;
-        } else {
+        Optional<UiSnapshot> ui = readUiSnapshot();
+        if (!geReadyForWorkflow || !ui.isPresent() || !ui.get().geOpen
+                || ui.get().geOfferScreen || ui.get().geSetupVisible) {
+            geReadyForWorkflow = false;
             scanStatus = "Market data ready; waiting for GE overview";
+            return;
         }
+        maybeExecute(opportunities);
+        lastProcessedScanEpochMillis = lastScanEpochMillis;
     }
 
     void waitForTradeStep() {
@@ -433,6 +439,38 @@ public class SmartFlipperPlugin extends Plugin {
      * Bank access is disabled during an active trade and withdrawals are
      * limited by the selected capital mode's per-trade budget.
      */
+    private Optional<UiSnapshot> readUiSnapshot() {
+        if (Microbot.getClientThread() == null) return Optional.empty();
+        return Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            net.runelite.api.Client client = Microbot.getClient();
+            if (client == null) return null;
+            return new UiSnapshot(
+                    Rs2Bank.isOpen(),
+                    Rs2GrandExchange.isOpen(),
+                    Rs2GrandExchange.isOfferScreenOpen(),
+                    net.runelite.client.plugins.microbot.util.widget.Rs2Widget.isWidgetVisible(
+                            net.runelite.api.gameval.InterfaceID.GeOffers.SETUP),
+                    Rs2Bank.isBankPinWidgetVisible());
+        });
+    }
+
+    private static final class UiSnapshot {
+        private final boolean bankOpen;
+        private final boolean geOpen;
+        private final boolean geOfferScreen;
+        private final boolean geSetupVisible;
+        private final boolean bankPinVisible;
+
+        private UiSnapshot(boolean bankOpen, boolean geOpen, boolean geOfferScreen,
+                           boolean geSetupVisible, boolean bankPinVisible) {
+            this.bankOpen = bankOpen;
+            this.geOpen = geOpen;
+            this.geOfferScreen = geOfferScreen;
+            this.geSetupVisible = geSetupVisible;
+            this.bankPinVisible = bankPinVisible;
+        }
+    }
+
     private boolean ensureWorkingBankroll() {
         if (!Microbot.isLoggedIn()) {
             loggedInSinceMillis = 0;
@@ -957,7 +995,9 @@ public class SmartFlipperPlugin extends Plugin {
         }
         // Confirm the interface before evaluating a slot snapshot. A closed
         // GE is a temporary readiness state, not an ownership-audit failure.
-        if (!Rs2GrandExchange.isOpen() || Rs2GrandExchange.isOfferScreenOpen()) {
+        Optional<UiSnapshot> ui = readUiSnapshot();
+        if (!ui.isPresent() || !ui.get().geOpen || ui.get().geOfferScreen || ui.get().geSetupVisible) {
+            geReadyForWorkflow = false;
             scanStatus = "Market scan ready; waiting for the GE overview before placing an order.";
             return;
         }
@@ -1169,9 +1209,12 @@ public class SmartFlipperPlugin extends Plugin {
             scanStatus = "Recovery waiting for GE overview: " + scanStatus;
             return false;
         }
-        if (Rs2GrandExchange.isOfferScreenOpen()
-                || net.runelite.client.plugins.microbot.util.widget.Rs2Widget.isWidgetVisible(
-                        net.runelite.api.gameval.InterfaceID.GeOffers.SETUP)) {
+        Optional<UiSnapshot> ui = readUiSnapshot();
+        if (!ui.isPresent()) {
+            scanStatus = "Recovery waiting for GE interface snapshot";
+            return false;
+        }
+        if (ui.get().geOfferScreen || ui.get().geSetupVisible) {
             Rs2GrandExchange.backToOverview();
             scanStatus = "Recovery returning to GE overview";
             return false;
