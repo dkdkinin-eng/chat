@@ -409,7 +409,7 @@ public class SmartFlipperPlugin extends Plugin {
         }
 
         reachedGrandExchange = true;
-        if (Rs2GrandExchange.isOfferScreenOpen() || Rs2GrandExchange.isOfferSetupOpen()) {
+        if (Rs2GrandExchange.isOfferScreenOpen() || net.runelite.client.plugins.microbot.util.widget.Rs2Widget.isWidgetVisible(net.runelite.api.gameval.InterfaceID.GeOffers.SETUP)) {
             geOverviewSinceMillis = 0;
             scanStatus = "Returning to Grand Exchange overview";
             Rs2GrandExchange.backToOverview();
