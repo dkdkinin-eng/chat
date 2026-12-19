@@ -693,7 +693,20 @@ public class SmartFlipperPlugin extends Plugin {
     }
 
     private void maintainPendingSell(PendingSellPosition position) {
+        boolean markerCreated = false;
         try {
+            if (inProgressFlagPath == null) {
+                pauseExecution("Pending sell execution marker path is unavailable.");
+                return;
+            }
+            Path markerParent = inProgressFlagPath.getParent();
+            if (markerParent != null) Files.createDirectories(markerParent);
+            String marker = "SELL_MAINTENANCE," + Instant.now() + ","
+                    + position.itemId() + "," + position.itemName();
+            Files.write(inProgressFlagPath, marker.getBytes(StandardCharsets.UTF_8),
+                    StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
+                    StandardOpenOption.WRITE);
+            markerCreated = true;
             FlipExecutionCoordinator coordinator = executionCoordinator;
             if (coordinator == null) {
                 pauseExecution("Sell maintenance coordinator is unavailable.");
@@ -734,6 +747,10 @@ public class SmartFlipperPlugin extends Plugin {
                 default:
                     pauseExecution("Unknown pending sell maintenance result.");
                     break;
+            }
+            if (markerCreated && !executionPaused) {
+                Files.deleteIfExists(inProgressFlagPath);
+                markerCreated = false;
             }
         } catch (IOException persistenceFailure) {
             pauseExecution("Could not persist pending sell maintenance: " + persistenceFailure.getMessage());
