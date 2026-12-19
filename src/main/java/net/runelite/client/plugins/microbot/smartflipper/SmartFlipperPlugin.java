@@ -290,7 +290,10 @@ public class SmartFlipperPlugin extends Plugin {
             return false;
         }
         if (Rs2Bank.getBankLiveEpoch() <= 0) {
-            scanStatus = "Waiting for live bank contents";
+            // An already-open bank may predate this plugin's live cache.
+            // Reopen it once so Microbot can receive a fresh bank-container event.
+            Rs2Bank.closeBank();
+            scanStatus = "Refreshing live bank contents";
             return false;
         }
 
@@ -390,9 +393,10 @@ public class SmartFlipperPlugin extends Plugin {
         }
 
         reachedGrandExchange = true;
-        if (Rs2GrandExchange.isOfferScreenOpen()) {
+        if (Rs2GrandExchange.isOfferScreenOpen() || Rs2GrandExchange.isOfferSetupOpen()) {
             geOverviewSinceMillis = 0;
-            scanStatus = "Waiting for Grand Exchange overview";
+            scanStatus = "Returning to Grand Exchange overview";
+            Rs2GrandExchange.backToOverview();
             return false;
         }
         if (Rs2GrandExchange.isOpen()) {
@@ -652,7 +656,11 @@ public class SmartFlipperPlugin extends Plugin {
     }
 
     String getGeSlotStatus() {
-        return geSlotStatus;
+        GrandExchangeReadOnlyGateway gateway = geGateway;
+        if (gateway == null || gateway.getLastSnapshotEpochMillis() <= 0) return geSlotStatus;
+        long ageSeconds = Math.max(0L,
+                (System.currentTimeMillis() - gateway.getLastSnapshotEpochMillis()) / 1000L);
+        return geSlotStatus + " | slot view " + ageSeconds + "s old";
     }
 
     List<String> getGeSlotLines() {
