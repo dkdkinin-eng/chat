@@ -21,6 +21,7 @@ import net.runelite.client.plugins.microbot.util.input.InputArbiter;
 import java.io.IOException;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
 import java.util.OptionalLong;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -49,6 +50,7 @@ final class FlipExecutionCoordinator {
     private final long minimumVolume5m;
     private final double minimumReturnPercent;
     private final double retryAdjustmentPercent;
+    private final BooleanSupplier sessionReadySupplier;
     private final AtomicBoolean stopRequested = new AtomicBoolean(false);
 
     FlipExecutionCoordinator(GrandExchangeReadOnlyGateway gateway,
@@ -58,7 +60,8 @@ final class FlipExecutionCoordinator {
                              long maxQuoteAgeSeconds,
                              long minimumVolume5m,
                              double minimumReturnPercent,
-                             double retryAdjustmentPercent) {
+                             double retryAdjustmentPercent,
+                              BooleanSupplier sessionReadySupplier) {
         if (gateway == null || submitter == null || controller == null || priceClient == null
                 || maxQuoteAgeSeconds <= 0 || minimumVolume5m < 0
                 || !Double.isFinite(minimumReturnPercent) || minimumReturnPercent < 0
@@ -74,6 +77,7 @@ final class FlipExecutionCoordinator {
         this.minimumVolume5m = minimumVolume5m;
         this.minimumReturnPercent = minimumReturnPercent;
         this.retryAdjustmentPercent = retryAdjustmentPercent;
+        this.sessionReadySupplier = sessionReadySupplier == null ? () -> false : sessionReadySupplier;
     }
 
     void requestStop() {
@@ -91,13 +95,7 @@ final class FlipExecutionCoordinator {
                 || Microbot.getClient().isClientThread()) {
             return ExecutionResult.failed(Status.FAILED, "Execution must run on a worker thread.");
         }
-        Optional<Boolean> loggedInSnapshot = Microbot.getClientThread()
-                .runOnClientThreadOptional(() -> {
-                    net.runelite.api.Client client = Microbot.getClient();
-                    return client != null
-                            && client.getGameState() == net.runelite.api.GameState.LOGGED_IN;
-                });
-        if (!loggedInSnapshot.orElse(false)) {
+        if (!sessionReadySupplier.getAsBoolean()) {
             return ExecutionResult.failed(Status.FAILED, "Waiting for a logged-in game session.");
         }
 
@@ -614,16 +612,7 @@ final class FlipExecutionCoordinator {
     private boolean awaitResumeOrStop() {
         if (stopRequested.get() || Thread.currentThread().isInterrupted()) return false;
         if (!ScriptPauseController.awaitResume()) return false;
-        if (stopRequested.get() || Thread.currentThread().isInterrupted()) return false;
-        if (Microbot.getClientThread() == null) return false;
-        Optional<Boolean> session = Microbot.getClientThread().runOnClientThreadOptional(() -> {
-            net.runelite.api.Client client = Microbot.getClient();
-            net.runelite.api.Player player = client == null ? null : client.getLocalPlayer();
-            return client != null
-                    && client.getGameState() == net.runelite.api.GameState.LOGGED_IN
-                    && player != null && player.getWorldLocation() != null;
-        });
-        return session.orElse(false)
+        return sessionReadySupplier.getAsBoolean()
                 && !stopRequested.get() && !Thread.currentThread().isInterrupted();
     }
 
