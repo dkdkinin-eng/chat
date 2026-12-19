@@ -1144,6 +1144,7 @@ public class SmartFlipperPlugin extends Plugin {
         geSnapshotValid = false;
         foreignOfferCount = 0;
         mismatchedOfferCount = 0;
+        pendingSellRetryAfterMillis.clear();
         overlayManager.remove(overlay);
     }
 }
