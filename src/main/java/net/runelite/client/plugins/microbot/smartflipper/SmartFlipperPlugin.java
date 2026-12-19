@@ -392,7 +392,10 @@ public class SmartFlipperPlugin extends Plugin {
             scanStatus = "Live trading waiting for login.";
             return;
         }
-        if (!geSnapshotValid || foreignOfferCount > 0 || mismatchedOfferCount > 0) {
+        // Foreign offers belong to the player, not this plugin. They occupy
+        // their own slots but must not prevent use of other confirmed-empty slots.
+        // An ownership mismatch on a slot we registered remains a hard stop.
+        if (!geSnapshotValid || mismatchedOfferCount > 0) {
             scanStatus = "Live trading blocked by GE slot audit: " + geSlotStatus;
             return;
         }
