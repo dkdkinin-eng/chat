@@ -658,7 +658,8 @@ public class SmartFlipperPlugin extends Plugin {
                 WalkerState walkStep = Rs2Walker.walkStep(
                         BankLocation.GRAND_EXCHANGE.getWorldPoint(), 4);
                 if (walkStep == WalkerState.ARRIVED) {
-                    // The fresh client-thread distance check above is authoritative.
+                    scanStatus = "Bank route reached; confirming position";
+                    return false;
                 } else if (walkStep == WalkerState.MOVING) {
                     scanStatus = "Walking to Grand Exchange bank";
                     return false;
@@ -834,7 +835,8 @@ public class SmartFlipperPlugin extends Plugin {
             WalkerState walkStep = Rs2Walker.walkStep(
                     BankLocation.GRAND_EXCHANGE.getWorldPoint(), GE_ARRIVAL_DISTANCE_TILES);
             if (walkStep == WalkerState.ARRIVED) {
-                // The client-thread distance check above is authoritative.
+                scanStatus = "GE route reached; confirming arrival distance";
+                return false;
             } else if (walkStep == WalkerState.MOVING) {
                 scanStatus = "Walking to Grand Exchange";
                 return false;
