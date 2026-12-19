@@ -286,7 +286,7 @@ final class FlipExecutionCoordinator {
             PendingSellPosition held = new PendingSellPosition(-1, initial.itemId(),
                     initial.itemName(), buyCollection.getFilledQuantity(),
                     buyCollection.getFilledQuantity(), buyCollection.getTransactedGp(),
-                    actualBuyCostPerItem, 0, 0, 0, 0);
+                    actualBuyCostPerItem, 0, System.currentTimeMillis(), 0, 0);
             return ExecutionResult.pending(held,
                     "Midpoint would breach profit protection; holding items while trading continues.");
         }
@@ -305,7 +305,7 @@ final class FlipExecutionCoordinator {
             PendingSellPosition held = new PendingSellPosition(-1, initial.itemId(),
                     initial.itemName(), buyCollection.getFilledQuantity(),
                     buyCollection.getFilledQuantity(), buyCollection.getTransactedGp(),
-                    actualBuyCostPerItem, 0, 0, 0, 0);
+                    actualBuyCostPerItem, 0, System.currentTimeMillis(), 0, 0);
             return ExecutionResult.pending(held,
                     "Items collected; sell offer will be retried when a GE slot is available.");
         }
