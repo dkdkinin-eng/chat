@@ -41,14 +41,14 @@ The settings panel intentionally exposes only one setting: **Capital mode: Progr
 
 The internal allocation policy scales by available GP:
 
-| Available GP | Order budget allocation | Initial offer wait | Concurrent offer policy |
-|---:|---:|---:|---:|
-| Under 1,000 | 100% | 8 seconds | 1 |
-| 1,000–9,999 | 70% | 7 seconds | 2 |
-| 10,000–99,999 | 50% | 6 seconds | 3 |
-| 100,000+ | 35% | 6 seconds | 5 |
+| Available GP | Order budget allocation | Initial offer wait |
+|---:|---:|---:|
+| Under 1,000 | 100% | 8 seconds |
+| 1,000–9,999 | 70% | 7 seconds |
+| 10,000–99,999 | 50% | 6 seconds |
+| 100,000+ | 35% | 6 seconds |
 
-The planner also respects the item's GE buy limit, price bounds, tax, and minimum net-profit floor. Actual buy execution remains serialized; resting sell offers can occupy separate slots while the next buy is prepared.
+The planner also respects the item's GE buy limit, price bounds, tax, and minimum net-profit floor. Buy execution remains serialized; resting sell offers can occupy separate slots while the next buy is prepared.
 
 ## Bankroll and withdrawal safety
 
