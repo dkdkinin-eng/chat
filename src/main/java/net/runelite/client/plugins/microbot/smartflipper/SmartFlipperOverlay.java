@@ -53,6 +53,10 @@ public class SmartFlipperOverlay extends OverlayPanel {
                 .right(shortSlotStatus(plugin.getGeSlotStatus()))
                 .build());
         panelComponent.getChildren().add(LineComponent.builder()
+                .left("Pending sells")
+                .right(plugin.getPendingSellStatus())
+                .build());
+        panelComponent.getChildren().add(LineComponent.builder()
                 .left("Inventory GP")
                 .right(String.format(Locale.ENGLISH, "%,d", plugin.getCurrentInventoryGp()))
                 .build());
