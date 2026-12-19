@@ -378,12 +378,12 @@ public class SmartFlipperPlugin extends Plugin {
         final long budget = scanBudget;
         final boolean membersWorld = membersWorldSnapshot.get();
         final long scanSessionGeneration = sessionGeneration;
-        marketScanTaskGeneration = scanSessionGeneration;
         marketScanCompleted = false;
         if (!marketScanInProgress.compareAndSet(false, true)) {
             marketScanCompleted = false;
             return;
         }
+        marketScanTaskGeneration = scanSessionGeneration;
         try {
             scannerExecutor.submit(() -> {
                 try {
