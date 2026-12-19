@@ -30,6 +30,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 final class FlipExecutionCoordinator {
     enum Status {
         COMPLETE,
+        SELL_PENDING,
         NO_FILL,
         INVENTORY_HELD,
         PARTIAL_UNSOLD,
@@ -604,7 +605,6 @@ final class FlipExecutionCoordinator {
         Status getStatus() { return status; }
         PendingSellPosition getPosition() { return position; }
         String getMessage() { return message; }
-        PendingSellPosition getPendingSellPosition() { return pendingSellPosition; }
     }
 
     static final class ExecutionResult {
@@ -654,5 +654,6 @@ final class FlipExecutionCoordinator {
         long getRemainingInventory() { return remainingInventory; }
         long getNetCashflowGp() { return netProceedsGp - spentGp; }
         String getMessage() { return message; }
+        PendingSellPosition getPendingSellPosition() { return pendingSellPosition; }
     }
 }
