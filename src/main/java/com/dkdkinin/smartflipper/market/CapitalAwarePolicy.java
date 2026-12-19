@@ -32,7 +32,7 @@ public final class CapitalAwarePolicy {
     }
 
     /**
-     * Selects a conservative per-item budget from currently free GP.
+     * Uses the full currently free GP, bounded by the item's GE buy limit.
      * The executor must subtract active offer commitments before calling this method.
      */
     public static Plan plan(long availableGp, long unitBuyPrice, long itemBuyLimit) {
