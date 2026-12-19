@@ -41,8 +41,8 @@ class OfferRetryPolicyTest {
 
     @Test
     void retryTimingIsBoundedToOneAttempt() {
-        assertEquals(7, OfferRetryPolicy.DEFAULT_INITIAL_WAIT_SECONDS);
-        assertEquals(5, OfferRetryPolicy.FINAL_WAIT_SECONDS);
+        assertEquals(8, OfferRetryPolicy.DEFAULT_INITIAL_WAIT_SECONDS);
+        assertEquals(4, OfferRetryPolicy.FINAL_WAIT_SECONDS);
         assertEquals(1, OfferRetryPolicy.MAX_REPRICE_ATTEMPTS);
     }
 }
