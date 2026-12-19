@@ -41,8 +41,14 @@ public final class OpportunityCalculator {
             return Optional.empty();
         }
 
-        long buy = price.lowPrice();
-        long sell = price.highPrice();
+        // Last traded prints are not an order book. Lean one GP toward the
+        // opposite side so offers are more competitive, while retaining the
+        // tax/profit checks below. This also rejects paper-thin 1 GP spreads.
+        if (price.lowPrice() >= Long.MAX_VALUE || price.highPrice() <= 1L) {
+            return Optional.empty();
+        }
+        long buy = price.lowPrice() + 1L;
+        long sell = price.highPrice() - 1L;
         if (sell <= buy) {
             return Optional.empty();
         }
