@@ -19,9 +19,19 @@ import java.util.Optional;
 final class GrandExchangeReadOnlyGateway {
     private static final int SLOT_COUNT = 8;
     private volatile String lastSnapshotDiagnostic = "Not checked";
+    private volatile List<SlotSnapshot> lastSnapshot = List.of();
+    private volatile long lastSnapshotEpochMillis;
 
     String getLastSnapshotDiagnostic() {
         return lastSnapshotDiagnostic;
+    }
+
+    List<SlotSnapshot> getLastSnapshot() {
+        return lastSnapshot;
+    }
+
+    long getLastSnapshotEpochMillis() {
+        return lastSnapshotEpochMillis;
     }
 
     Optional<List<SlotSnapshot>> snapshot() {
@@ -31,6 +41,10 @@ final class GrandExchangeReadOnlyGateway {
         }
         lastSnapshotDiagnostic = "Reading GE slots";
         Optional<List<SlotSnapshot>> result = Microbot.getClientThread().runOnClientThreadOptional(this::readOnClientThread);
+        if (result.isPresent()) {
+            lastSnapshot = result.get();
+            lastSnapshotEpochMillis = System.currentTimeMillis();
+        }
         if (!result.isPresent() && "Reading GE slots".equals(lastSnapshotDiagnostic)) {
             lastSnapshotDiagnostic = "Client-thread snapshot returned no value";
         }
@@ -103,7 +117,10 @@ final class GrandExchangeReadOnlyGateway {
                 return null;
             }
 
-            result.add(new SlotSnapshot(slot, true, itemId, stateName, selling,
+            String itemName = Microbot.getRs2ItemManager() == null ? null
+                    : Optional.ofNullable(Microbot.getRs2ItemManager().getItemComposition(itemId))
+                            .map(net.runelite.api.ItemComposition::getName).orElse(null);
+            result.add(new SlotSnapshot(slot, true, itemId, itemName, stateName, selling,
                     filled, total, price, spent));
         }
         StringBuilder summary = new StringBuilder("8 slots: ");
@@ -120,6 +137,7 @@ final class GrandExchangeReadOnlyGateway {
         private final int slot;
         private final boolean occupied;
         private final int itemId;
+        private final String itemName;
         private final String state;
         private final boolean selling;
         private final int filledQuantity;
@@ -127,12 +145,13 @@ final class GrandExchangeReadOnlyGateway {
         private final long limitPrice;
         private final long transactedGp;
 
-        private SlotSnapshot(int slot, boolean occupied, int itemId, String state,
+        private SlotSnapshot(int slot, boolean occupied, int itemId, String itemName, String state,
                              boolean selling, int filledQuantity, int totalQuantity,
                              long limitPrice, long transactedGp) {
             this.slot = slot;
             this.occupied = occupied;
             this.itemId = itemId;
+            this.itemName = itemName;
             this.state = state;
             this.selling = selling;
             this.filledQuantity = filledQuantity;
@@ -142,12 +161,13 @@ final class GrandExchangeReadOnlyGateway {
         }
 
         private static SlotSnapshot empty(int slot) {
-            return new SlotSnapshot(slot, false, 0, "EMPTY", false, 0, 0, 0, 0);
+            return new SlotSnapshot(slot, false, 0, null, "EMPTY", false, 0, 0, 0, 0);
         }
 
         int getSlot() { return slot; }
         boolean isOccupied() { return occupied; }
         int getItemId() { return itemId; }
+        String getItemName() { return itemName; }
         String getState() { return state; }
         boolean isSelling() { return selling; }
         int getFilledQuantity() { return filledQuantity; }
