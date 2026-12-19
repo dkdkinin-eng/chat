@@ -1582,6 +1582,7 @@ public class SmartFlipperPlugin extends Plugin {
         lastBankWalkAttemptMillis = 0;
         lastBankOpenAttemptMillis = 0;
         lastBankModeAttemptMillis = 0;
+        lastPinAttemptMillis = 0;
         lastOpenAttemptMillis = 0;
         pendingBankWithdrawalStartGp = 0;
         pendingBankWithdrawalTargetGp = 0;
@@ -1595,6 +1596,8 @@ public class SmartFlipperPlugin extends Plugin {
         foreignOfferCount = 0;
         mismatchedOfferCount = 0;
         pendingSellRetryAfterMillis.clear();
+        noFillCooldownUntil.clear();
+        executionInProgress.set(false);
         marketScanInProgress.set(false);
         marketScanCompleted = true;
         navigationInProgress.set(false);
@@ -1605,6 +1608,8 @@ public class SmartFlipperPlugin extends Plugin {
         geReadyForWorkflow = false;
         lastGeAuditEpochMillis = 0;
         lastProcessedScanEpochMillis = 0;
+        workflowErrorAtMillis = 0;
+        lastAutomaticRecoveryAttemptMillis = 0;
         overlayManager.remove(overlay);
     }
 }
