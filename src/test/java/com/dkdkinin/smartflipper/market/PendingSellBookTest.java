@@ -28,12 +28,20 @@ class PendingSellBookTest {
         assertFalse(book.add(position(2, 882, "Bronze arrow", 10, 3_000)));
 
         PendingSellPosition repriced = arrows.reoffer(2, 9, 40_000, 25, 240);
-        assertTrue(book.replace(0, repriced));
-        assertNull(book.get(0));
-        assertEquals(75, book.get(2).remainingQuantity());
-        assertEquals(25, book.get(2).cumulativeSoldQuantity());
-        assertEquals(240, book.get(2).cumulativeNetProceedsGp());
+        assertTrue(book.replace(882, repriced));
+        assertEquals(75, book.getByItemId(882).remainingQuantity());
+        assertEquals(25, book.getByItemId(882).cumulativeSoldQuantity());
+        assertEquals(240, book.getByItemId(882).cumulativeNetProceedsGp());
         assertEquals(2, book.size());
+    }
+
+    @Test
+    void inventoryHeldPositionCanExistWithoutAReservedGeSlot() {
+        PendingSellBook book = new PendingSellBook();
+        PendingSellPosition held = position(0, 882, "Bronze arrow", 10, 1_000)
+                .reoffer(-1, 0, 0, 0, 0);
+        assertTrue(book.add(held));
+        assertEquals(-1, book.getByItemId(882).slot());
     }
 
     @Test
