@@ -238,7 +238,8 @@ final class GrandExchangeOfferSubmitter {
             return PlacementResult.failedAfterAction(reason + " Client thread unavailable; GE screen needs manual inspection.");
         }
         Optional<Boolean> onOfferScreen = Microbot.getClientThread()
-                .runOnClientThreadOptional(Rs2GrandExchange::isOfferScreenOpen);
+                .runOnClientThreadOptional(() -> Rs2GrandExchange.isOfferScreenOpen()
+                        || Rs2Widget.isWidgetVisible(InterfaceID.GeOffers.SETUP));
         if (!onOfferScreen.isPresent() || !onOfferScreen.get()) {
             return PlacementResult.failedAfterAction(reason + " GE screen state was not confirmed; inspect manually.");
         }
@@ -252,7 +253,8 @@ final class GrandExchangeOfferSubmitter {
 
         boolean overviewConfirmed = Global.sleepUntil(() ->
                 Microbot.getClientThread().runOnClientThreadOptional(() ->
-                        Rs2GrandExchange.isOpen() && !Rs2GrandExchange.isOfferScreenOpen())
+                        Rs2GrandExchange.isOpen() && !Rs2GrandExchange.isOfferScreenOpen()
+                                && !Rs2Widget.isWidgetVisible(InterfaceID.GeOffers.SETUP))
                         .orElse(false), 4_000);
         return PlacementResult.failedAfterAction(reason + (overviewConfirmed
                 ? " Returned to the GE overview; no blind retry was made."
