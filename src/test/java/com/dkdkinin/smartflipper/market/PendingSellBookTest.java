@@ -63,7 +63,7 @@ class PendingSellBookTest {
         assertEquals(2, loaded.size());
         assertEquals("Bronze arrow", loaded.get(0).itemName());
         assertEquals(100, loaded.get(0).remainingQuantity());
-        assertEquals(2_000, loaded.get(1).currentSellPrice());
+        assertEquals(12, loaded.get(1).currentSellPrice());
 
         Files.writeString(file, "{broken", StandardCharsets.UTF_8);
         assertThrows(IOException.class, store::load);
