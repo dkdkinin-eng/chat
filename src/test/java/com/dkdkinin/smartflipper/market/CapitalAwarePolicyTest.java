@@ -42,7 +42,7 @@ class CapitalAwarePolicyTest {
     }
 
     @Test
-    void higherCapitalUsesFasterWaitAndConservativeAllocation() {
+    void higherCapitalUsesFasterWaitAndHonorsBuyLimit() {
         CapitalAwarePolicy.Plan plan = CapitalAwarePolicy.plan(1_000_000, 1_000, 500);
         assertEquals(6, plan.offerWaitSeconds());
         assertEquals(5, plan.maxConcurrentOffers());
