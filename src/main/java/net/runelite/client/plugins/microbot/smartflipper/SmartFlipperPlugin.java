@@ -50,6 +50,8 @@ public class SmartFlipperPlugin extends Plugin {
     private static final int SCAN_INTERVAL_SECONDS = 60;
     private static final int MINIMUM_NET_PROFIT_PER_ITEM = 10;
     private static final int GE_ARRIVAL_DISTANCE_TILES = 8;
+    private static final long POST_LOGIN_SETTLE_MILLIS = 5_000L;
+    private static final long POST_GE_OPEN_SETTLE_MILLIS = 2_500L;
 
     @Inject
     private SmartFlipperConfig config;
@@ -78,6 +80,8 @@ public class SmartFlipperPlugin extends Plugin {
     private volatile long lastMarketScanEpochMillis;
     private volatile long lastWalkAttemptMillis;
     private volatile long lastOpenAttemptMillis;
+    private volatile long loggedInSinceMillis;
+    private volatile long geOverviewSinceMillis;
     private volatile boolean reachedGrandExchange;
     private volatile boolean executionPaused;
     private volatile boolean geSnapshotValid;
@@ -144,6 +148,19 @@ public class SmartFlipperPlugin extends Plugin {
                 return;
             }
 
+            Optional<Integer> inventoryGp = Microbot.getClientThread()
+                    .runOnClientThreadOptional(() -> Rs2Inventory.count(995));
+            if (!inventoryGp.isPresent()) {
+                scanStatus = "Waiting for inventory snapshot";
+                return;
+            }
+            long availableGp = Math.min((long) inventoryGp.get(), maxGpPerTrade());
+            if (availableGp <= 0) {
+                opportunities = List.of();
+                scanStatus = "No GP in inventory; add coins to scan affordable items";
+                return;
+            }
+
             long now = System.currentTimeMillis();
             long scanIntervalMillis = Math.max(15, SCAN_INTERVAL_SECONDS) * 1000L;
             if (lastMarketScanEpochMillis > 0
@@ -159,7 +176,7 @@ public class SmartFlipperPlugin extends Plugin {
                     MINIMUM_VOLUME_5M,
                     MINIMUM_RETURN_PERCENT,
                     status -> scanStatus = status);
-            List<Opportunity> found = scanner.scan();
+            List<Opportunity> found = scanner.scan(availableGp);
             opportunities = found;
             lastScanEpochMillis = System.currentTimeMillis();
             if (historyWriter != null) {
@@ -189,7 +206,20 @@ public class SmartFlipperPlugin extends Plugin {
     private boolean ensureGrandExchangeOpen() {
         if (!Microbot.isLoggedIn()) {
             reachedGrandExchange = false;
+            loggedInSinceMillis = 0;
+            geOverviewSinceMillis = 0;
             scanStatus = "Waiting for login";
+            return false;
+        }
+
+        long now = System.currentTimeMillis();
+        if (loggedInSinceMillis == 0) {
+            loggedInSinceMillis = now;
+            scanStatus = "Login detected; allowing client to settle";
+            return false;
+        }
+        if (now - loggedInSinceMillis < POST_LOGIN_SETTLE_MILLIS) {
+            scanStatus = "Waiting after login";
             return false;
         }
 
@@ -210,8 +240,8 @@ public class SmartFlipperPlugin extends Plugin {
             return false;
         }
 
-        long now = System.currentTimeMillis();
         if (distanceToGe.get() > GE_ARRIVAL_DISTANCE_TILES) {
+            geOverviewSinceMillis = 0;
             // Once the player has reached the GE, never pull them back after
             // they intentionally walk away. Wait for them to return manually.
             if (reachedGrandExchange) {
@@ -231,10 +261,21 @@ public class SmartFlipperPlugin extends Plugin {
         }
 
         reachedGrandExchange = true;
+        if (Rs2GrandExchange.isOfferScreenOpen()) {
+            geOverviewSinceMillis = 0;
+            scanStatus = "Waiting for Grand Exchange overview";
+            return false;
+        }
         if (Rs2GrandExchange.isOpen()) {
-            scanStatus = "Grand Exchange open";
+            if (geOverviewSinceMillis == 0) geOverviewSinceMillis = now;
+            if (now - geOverviewSinceMillis < POST_GE_OPEN_SETTLE_MILLIS) {
+                scanStatus = "Grand Exchange opened; waiting for interface to settle";
+                return false;
+            }
+            scanStatus = "Grand Exchange overview ready";
             return true;
         }
+        geOverviewSinceMillis = 0;
 
         // openExchange() interacts with the nearby clerk. Do not call it until
         // the player is physically within the GE arrival radius.
@@ -243,8 +284,9 @@ public class SmartFlipperPlugin extends Plugin {
             scanStatus = "Opening Grand Exchange";
             boolean opened = Rs2GrandExchange.openExchange();
             if (opened || Rs2GrandExchange.isOpen()) {
-                scanStatus = "Grand Exchange open";
-                return true;
+                geOverviewSinceMillis = now;
+                scanStatus = "Grand Exchange opened; waiting for interface to settle";
+                return false;
             }
         }
 
@@ -472,6 +514,8 @@ public class SmartFlipperPlugin extends Plugin {
         lastMarketScanEpochMillis = 0;
         lastWalkAttemptMillis = 0;
         lastOpenAttemptMillis = 0;
+        loggedInSinceMillis = 0;
+        geOverviewSinceMillis = 0;
         reachedGrandExchange = false;
         geSnapshotValid = false;
         foreignOfferCount = 0;
