@@ -105,6 +105,13 @@ public class SmartFlipperOverlay extends OverlayPanel {
         if (value.startsWith("Candidates found")) return "No fundable candidate";
         if (value.startsWith("No profitable items")) return "No profitable items";
         if (value.startsWith("GE did not open") || value.startsWith("GE closed")) return "Open GE manually";
+        if (value.startsWith("Walking to Grand Exchange bank")) return "Walking to bank";
+        if (value.startsWith("Travelling to Grand Exchange bank")) return "Travelling to bank";
+        if (value.startsWith("Opening bank")) return "Opening bank";
+        if (value.startsWith("Withdrawing ")) return "Withdrawing GP";
+        if (value.startsWith("Bankroll ready")) return "Bankroll ready";
+        if (value.startsWith("No GP available in inventory or bank")) return "No GP available";
+        if (value.startsWith("Returning to GE overview")) return "Returning to GE";
         if (value.startsWith("Opening Grand Exchange")) return "Opening GE";
         if (value.startsWith("Submitting buy offer")) return "Submitting buy";
         if (value.startsWith("Market data unavailable")) return "Market data error";
