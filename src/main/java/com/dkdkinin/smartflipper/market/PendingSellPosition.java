@@ -38,7 +38,7 @@ public final class PendingSellPosition {
         if (totalBuyCostGp <= 0 || actualBuyCostPerItem <= 0
                 || currentSellPrice < 0 || sellPlacedAtMillis < 0
                 || cumulativeSoldQuantity < 0 || cumulativeNetProceedsGp < 0
-                || ((slot == -1) != (currentSellPrice == 0 && sellPlacedAtMillis == 0))
+                || (slot == -1 && currentSellPrice != 0)
                 || (slot >= 0 && (currentSellPrice == 0 || sellPlacedAtMillis == 0))) {
             throw new IllegalArgumentException("invalid sell accounting values");
         }
@@ -71,7 +71,7 @@ public final class PendingSellPosition {
                                        long newlySoldQuantity, long newlyReceivedNetGp) {
         if (newSlot < -1 || newSlot > 7 || newlySoldQuantity < 0
                 || newlySoldQuantity > remainingQuantity || newlyReceivedNetGp < 0
-                || (newSlot == -1 && (newPrice != 0 || placedAtMillis != 0))
+                || (newSlot == -1 && newPrice != 0)
                 || (newSlot >= 0 && (newPrice <= 0 || placedAtMillis <= 0))) {
             throw new IllegalArgumentException("collection does not reconcile with remaining quantity");
         }
