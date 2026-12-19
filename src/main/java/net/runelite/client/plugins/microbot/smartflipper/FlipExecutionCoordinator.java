@@ -9,6 +9,8 @@ import com.dkdkinin.smartflipper.market.PriceSnapshot;
 import com.dkdkinin.smartflipper.market.MarketScanner;
 import com.dkdkinin.smartflipper.market.OfferLifecycle;
 import com.dkdkinin.smartflipper.market.OfferRetryPolicy;
+import com.dkdkinin.smartflipper.market.PendingSellPosition;
+import com.dkdkinin.smartflipper.market.SellPricingPolicy;
 import com.dkdkinin.smartflipper.market.Opportunity;
 import com.dkdkinin.smartflipper.market.WikiPriceClient;
 import net.runelite.client.plugins.microbot.Microbot;
@@ -270,80 +272,154 @@ final class FlipExecutionCoordinator {
 
         Opportunity freshSellQuote = freshSellOpportunity(initial.itemName(), initial.itemId());
         if (freshSellQuote == null) {
-            return inventoryHeld(lifecycle, buyCollection.getTransactedGp(),
-                    "Items are safely collected, but no fresh sell quote passed the market filters.");
+            PendingSellPosition held = new PendingSellPosition(-1, initial.itemId(),
+                    initial.itemName(), buyCollection.getFilledQuantity(),
+                    buyCollection.getFilledQuantity(), buyCollection.getTransactedGp(),
+                    actualBuyCostPerItem, 0, 0, 0, 0);
+            return ExecutionResult.pending(held, "Items collected; waiting for a fresh sell quote.");
         }
-        long firstSellPrice = freshSellQuote.estimatedSellPrice();
+        long firstSellPrice = SellPricingPolicy.initialMidpoint(
+                freshSellQuote.estimatedBuyPrice(), freshSellQuote.estimatedSellPrice());
         if (!safeSellPrice(initial.itemName(), firstSellPrice, actualBuyCostPerItem,
-                minimumNetProfitPerItem)) {
+                minimumNetProfitPerItem) || firstSellPrice > Integer.MAX_VALUE) {
+            PendingSellPosition held = new PendingSellPosition(-1, initial.itemId(),
+                    initial.itemName(), buyCollection.getFilledQuantity(),
+                    buyCollection.getFilledQuantity(), buyCollection.getTransactedGp(),
+                    actualBuyCostPerItem, 0, 0, 0, 0);
+            return ExecutionResult.pending(held,
+                    "Midpoint would breach profit protection; holding items while trading continues.");
+        }
+        if (!awaitResumeOrStop()) {
             return inventoryHeld(lifecycle, buyCollection.getTransactedGp(),
-                    "Fresh sell price does not preserve the minimum after-tax profit; inventory left untouched.");
+                    "Paused or shutting down before sell placement; items remain in inventory.");
         }
-        if (stopRequested.get()) {
-            return inventoryHeld(lifecycle, buyCollection.getTransactedGp(),
-                    "Shutdown requested; bought items remain safely in inventory.");
-        }
-
-        BatchResult firstSell = runSellBatch(lifecycle, initial.itemName(), initial.itemId(),
-                buyCollection.getFilledQuantity(), firstSellPrice, plan.initialWaitSeconds());
-        if (!firstSell.success) {
-            if (firstSell.stopped) {
-                return inventoryHeld(lifecycle, buyCollection.getTransactedGp(),
-                        firstSell.message);
+        GrandExchangeOfferSubmitter.PlacementResult firstSell =
+                submitter.placeSell(initial.itemName(), initial.itemId(),
+                        Math.toIntExact(buyCollection.getFilledQuantity()), Math.toIntExact(firstSellPrice));
+        if (!firstSell.isConfirmed()) {
+            if (firstSell.isActionAttempted()) {
+                return ExecutionResult.failed(Status.RECOVERY_REQUIRED,
+                        "Sell submission was attempted but could not be verified: " + firstSell.getMessage());
             }
-            lifecycle.requireRecovery();
-            return ExecutionResult.failed(Status.RECOVERY_REQUIRED, firstSell.message);
+            PendingSellPosition held = new PendingSellPosition(-1, initial.itemId(),
+                    initial.itemName(), buyCollection.getFilledQuantity(),
+                    buyCollection.getFilledQuantity(), buyCollection.getTransactedGp(),
+                    actualBuyCostPerItem, 0, 0, 0, 0);
+            return ExecutionResult.pending(held,
+                    "Items collected; sell offer will be retried when a GE slot is available.");
+        }
+        long placedAt = System.currentTimeMillis();
+        if (!lifecycle.startSell(firstSell.getSlot(), nextTimestamp(lifecycle))) {
+            return ExecutionResult.failed(Status.RECOVERY_REQUIRED,
+                    "Sell offer was placed but lifecycle registration failed; inspect the owned slot.");
+        }
+        PendingSellPosition pending = new PendingSellPosition(firstSell.getSlot(), initial.itemId(),
+                initial.itemName(), buyCollection.getFilledQuantity(),
+                buyCollection.getFilledQuantity(), buyCollection.getTransactedGp(),
+                actualBuyCostPerItem, firstSellPrice, placedAt, 0, 0);
+        return ExecutionResult.pending(pending,
+                "Sell offer resting near midpoint at " + firstSellPrice
+                        + " GP; trading can continue while it fills.");
+    }
+
+    SellMaintenanceResult maintainPendingSell(PendingSellPosition position,
+                                               long minimumNetProfitPerItem) {
+        if (position == null || minimumNetProfitPerItem < 0) {
+            return SellMaintenanceResult.recovery("Invalid pending sell position.");
+        }
+        if (!awaitResumeOrStop()) {
+            return SellMaintenanceResult.waiting("Paused or shutting down; pending sell left untouched.");
         }
 
-        if (lifecycle.remainingInventory() > 0 && !stopRequested.get()) {
-            Opportunity retryQuote = freshSellOpportunity(initial.itemName(), initial.itemId());
-            if (retryQuote != null && !stopRequested.get()) {
-                OptionalLong adjusted = OfferRetryPolicy.sellRetryPrice(initial.itemName(),
-                        firstSellPrice, actualBuyCostPerItem, retryAdjustmentPercent,
-                        minimumNetProfitPerItem);
-                if (adjusted.isPresent()) {
-                    long retryPrice = Math.min(adjusted.getAsLong(), retryQuote.estimatedSellPrice());
-                    if (safeSellPrice(initial.itemName(), retryPrice, actualBuyCostPerItem,
-                            minimumNetProfitPerItem)) {
-                        BatchResult retry = runSellBatch(lifecycle, initial.itemName(), initial.itemId(),
-                                lifecycle.remainingInventory(), retryPrice,
-                                OfferRetryPolicy.FINAL_WAIT_SECONDS);
-                        if (!retry.success && !retry.stopped) {
-                            lifecycle.requireRecovery();
-                            return ExecutionResult.failed(Status.RECOVERY_REQUIRED, retry.message);
-                        }
-                    }
-                }
+        long filledSinceLastCheck = 0;
+        long netGpSinceLastCheck = 0;
+        long availableGp;
+        if (position.slot() >= 0) {
+            Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = gateway.snapshot();
+            if (!snapshot.isPresent()) return SellMaintenanceResult.waiting("Waiting for a fresh GE snapshot.");
+            GrandExchangeReadOnlyGateway.SlotSnapshot offer = snapshot.get().get(position.slot());
+            if (!offer.isOccupied() || offer.getItemId() != position.itemId()
+                    || !offer.isSelling() || offer.getTotalQuantity() != position.remainingQuantity()
+                    || offer.getLimitPrice() != position.currentSellPrice()) {
+                return SellMaintenanceResult.recovery("Pending sell slot identity no longer matches the saved position.");
             }
+            boolean terminal = isTerminalOfferState(offer.getState());
+            if (!terminal && System.currentTimeMillis() - position.sellPlacedAtMillis() < 30_000L) {
+                return SellMaintenanceResult.notDue();
+            }
+            if (!awaitResumeOrStop()) {
+                return SellMaintenanceResult.waiting("Paused before sell maintenance; offer remains active.");
+            }
+            GrandExchangeOwnedOfferController.Result collection = controller.cancelAndCollect(
+                    position.slot(), position.itemId(),
+                    com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side.SELL);
+            if (!collection.isSuccess()) {
+                return SellMaintenanceResult.recovery("Could not safely collect pending sell: " + collection.getMessage());
+            }
+            filledSinceLastCheck = collection.getFilledQuantity();
+            netGpSinceLastCheck = collection.getGpDelta();
+            availableGp = collection.getGpBalanceAfter();
+        } else {
+            Optional<Integer> gp = Microbot.getClientThread()
+                    .runOnClientThreadOptional(() -> net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory.itemQuantity(995));
+            if (!gp.isPresent()) return SellMaintenanceResult.waiting("Waiting for inventory GP snapshot.");
+            availableGp = gp.get();
         }
 
-        long sold = lifecycle.sellFilled();
-        long proceeds = lifecycle.sellReceivedGp();
-        long spent = lifecycle.buySpentGp();
-        long cashflow = proceeds - spent;
-        long remaining = lifecycle.remainingInventory();
-        if (remaining > 0) {
-            return new ExecutionResult(Status.PARTIAL_UNSOLD, buyCollection.getFilledQuantity(),
-                    sold, spent, proceeds, remaining,
-                    "One bounded sell retry completed. Residual items remain in inventory.");
+        long remaining = position.remainingQuantity() - filledSinceLastCheck;
+        if (remaining == 0) return SellMaintenanceResult.completed("Sell fully collected; position closed.");
+        Opportunity quote = freshSellOpportunity(position.itemName(), position.itemId());
+        if (quote == null) {
+            PendingSellPosition held = position.reoffer(-1, 0, 0,
+                    filledSinceLastCheck, netGpSinceLastCheck);
+            return SellMaintenanceResult.updated(held,
+                    "Remaining items safely collected; waiting for fresh sell-market data.");
         }
-        long requiredNetProfit;
-        try {
-            requiredNetProfit = Math.multiplyExact(minimumNetProfitPerItem,
-                    buyCollection.getFilledQuantity());
-        } catch (ArithmeticException overflow) {
-            requiredNetProfit = Long.MAX_VALUE;
+
+        long nextPrice;
+        if (position.currentSellPrice() <= 0) {
+            nextPrice = SellPricingPolicy.initialMidpoint(
+                    quote.estimatedBuyPrice(), quote.estimatedSellPrice());
+            if (availableGp > 0 && !safeSellPrice(position.itemName(), nextPrice,
+                    position.actualBuyCostPerItem(), minimumNetProfitPerItem)) {
+                PendingSellPosition held = position.reoffer(-1, 0, 0,
+                        filledSinceLastCheck, netGpSinceLastCheck);
+                return SellMaintenanceResult.updated(held,
+                        "Fresh midpoint would breach profit protection; holding inventory.");
+            }
+        } else {
+            long fastSellReference = Math.max(1L, quote.estimatedBuyPrice() - 1L);
+            OptionalLong reduced = SellPricingPolicy.nextPrice(position.itemName(),
+                    position.currentSellPrice(), position.actualBuyCostPerItem(),
+                    retryAdjustmentPercent, minimumNetProfitPerItem,
+                    availableGp, fastSellReference);
+            nextPrice = reduced.orElse(position.currentSellPrice());
         }
-        if (cashflow < requiredNetProfit) {
-            return new ExecutionResult(Status.PROFIT_FLOOR_BREACH,
-                    buyCollection.getFilledQuantity(), sold, spent, proceeds, 0,
-                    "Flip completed, but actual net GP fell below the configured profit floor. Net cash flow: "
-                            + cashflow + " GP.");
+        if (nextPrice <= 0 || nextPrice > Integer.MAX_VALUE || remaining > Integer.MAX_VALUE) {
+            PendingSellPosition held = position.reoffer(-1, 0, 0,
+                    filledSinceLastCheck, netGpSinceLastCheck);
+            return SellMaintenanceResult.updated(held, "Sell price or quantity is outside supported range; inventory held safely.");
         }
-        return new ExecutionResult(Status.COMPLETE, buyCollection.getFilledQuantity(),
-                sold, spent, proceeds, 0,
-                "Flip completed. Net GP is based on actual collected coins, not estimated prices. Net cash flow: "
-                        + cashflow + " GP.");
+        if (!awaitResumeOrStop()) {
+            return SellMaintenanceResult.waiting("Paused before repricing; collected inventory remains held.");
+        }
+        GrandExchangeOfferSubmitter.PlacementResult placement = submitter.placeSell(
+                position.itemName(), position.itemId(), (int) remaining, (int) nextPrice);
+        if (!placement.isConfirmed()) {
+            if (placement.isActionAttempted()) {
+                return SellMaintenanceResult.recovery(
+                        "Repriced sell was attempted but not verified: " + placement.getMessage());
+            }
+            PendingSellPosition held = position.reoffer(-1, 0, 0,
+                    filledSinceLastCheck, netGpSinceLastCheck);
+            return SellMaintenanceResult.updated(held,
+                    "Items collected; waiting for an available sell slot: " + placement.getMessage());
+        }
+        PendingSellPosition updated = position.reoffer(placement.getSlot(), nextPrice,
+                System.currentTimeMillis(), filledSinceLastCheck, netGpSinceLastCheck);
+        if (updated == null) return SellMaintenanceResult.completed("Sell position fully reconciled.");
+        return SellMaintenanceResult.updated(updated,
+                "Sell repriced to " + nextPrice + " GP; remaining items are resting in the GE.");
     }
 
     private BatchResult runSellBatch(OfferLifecycle lifecycle, String itemName, int itemId,
@@ -512,6 +588,25 @@ final class FlipExecutionCoordinator {
         }
     }
 
+    static final class SellMaintenanceResult {
+        enum Status { NOT_DUE, UPDATED, COMPLETED, WAITING, RECOVERY_REQUIRED }
+        private final Status status;
+        private final PendingSellPosition position;
+        private final String message;
+        private SellMaintenanceResult(Status status, PendingSellPosition position, String message) {
+            this.status = status; this.position = position; this.message = message;
+        }
+        static SellMaintenanceResult notDue() { return new SellMaintenanceResult(Status.NOT_DUE, null, "Not due."); }
+        static SellMaintenanceResult waiting(String message) { return new SellMaintenanceResult(Status.WAITING, null, message); }
+        static SellMaintenanceResult completed(String message) { return new SellMaintenanceResult(Status.COMPLETED, null, message); }
+        static SellMaintenanceResult updated(PendingSellPosition position, String message) { return new SellMaintenanceResult(Status.UPDATED, position, message); }
+        static SellMaintenanceResult recovery(String message) { return new SellMaintenanceResult(Status.RECOVERY_REQUIRED, null, message); }
+        Status getStatus() { return status; }
+        PendingSellPosition getPosition() { return position; }
+        String getMessage() { return message; }
+        PendingSellPosition getPendingSellPosition() { return pendingSellPosition; }
+    }
+
     static final class ExecutionResult {
         private final Status status;
         private final long boughtQuantity;
@@ -520,10 +615,17 @@ final class FlipExecutionCoordinator {
         private final long netProceedsGp;
         private final long remainingInventory;
         private final String message;
+        private final PendingSellPosition pendingSellPosition;
 
         private ExecutionResult(Status status, long boughtQuantity, long soldQuantity,
                                 long spentGp, long netProceedsGp, long remainingInventory,
                                 String message) {
+            this(status, boughtQuantity, soldQuantity, spentGp, netProceedsGp, remainingInventory, message, null);
+        }
+
+        private ExecutionResult(Status status, long boughtQuantity, long soldQuantity,
+                                long spentGp, long netProceedsGp, long remainingInventory,
+                                String message, PendingSellPosition pendingSellPosition) {
             this.status = status;
             this.boughtQuantity = boughtQuantity;
             this.soldQuantity = soldQuantity;
@@ -531,6 +633,13 @@ final class FlipExecutionCoordinator {
             this.netProceedsGp = netProceedsGp;
             this.remainingInventory = remainingInventory;
             this.message = message;
+            this.pendingSellPosition = pendingSellPosition;
+        }
+
+        private static ExecutionResult pending(PendingSellPosition position, String message) {
+            return new ExecutionResult(Status.SELL_PENDING, position.originalBoughtQuantity(),
+                    position.cumulativeSoldQuantity(), position.totalBuyCostGp(),
+                    position.cumulativeNetProceedsGp(), position.remainingQuantity(), message, position);
         }
 
         private static ExecutionResult failed(Status status, String message) {
