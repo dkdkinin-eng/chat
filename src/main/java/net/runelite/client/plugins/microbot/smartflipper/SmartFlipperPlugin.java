@@ -216,6 +216,10 @@ public class SmartFlipperPlugin extends Plugin {
                 return;
             }
             if (!tradeActiveAtStart) {
+                if (!Microbot.isLoggedIn()) {
+                    scanStatus = "Waiting for login";
+                    return;
+                }
                 boolean hasPendingSells = pendingSellBook != null && pendingSellBook.size() > 0;
                 if (!ensureWorkingBankroll() && !hasPendingSells) return;
 
@@ -270,6 +274,10 @@ public class SmartFlipperPlugin extends Plugin {
             // universe instead of missing profitable niche items outside a
             // hand-maintained starter list. Membership is checked against the
             // current world before any item can become a candidate.
+            if (Microbot.getClientThread() == null) {
+                scanStatus = "Waiting for world-state snapshot";
+                return;
+            }
             Optional<Boolean> membersWorldSnapshot = Microbot.getClientThread()
                     .runOnClientThreadOptional(() -> {
                         net.runelite.api.Client client = Microbot.getClient();
@@ -488,6 +496,8 @@ public class SmartFlipperPlugin extends Plugin {
             reachedGrandExchange = false;
             loggedInSinceMillis = 0;
             geOverviewSinceMillis = 0;
+            lastOpenAttemptMillis = 0;
+            geSnapshotValid = false;
             scanStatus = "Waiting for login";
             return false;
         }
