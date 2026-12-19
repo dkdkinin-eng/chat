@@ -11,6 +11,7 @@ import com.dkdkinin.smartflipper.market.MarketScanner;
 import com.dkdkinin.smartflipper.market.Opportunity;
 import com.dkdkinin.smartflipper.market.WikiPriceClient;
 import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.util.bank.Rs2Bank;
 import net.runelite.client.plugins.microbot.util.bank.enums.BankLocation;
 import net.runelite.client.plugins.microbot.util.grandexchange.Rs2GrandExchange;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
@@ -84,6 +85,7 @@ public class SmartFlipperPlugin extends Plugin {
     private volatile long lastScanEpochMillis;
     private volatile long lastMarketScanEpochMillis;
     private volatile long lastWalkAttemptMillis;
+    private volatile long lastBankWalkAttemptMillis;
     private volatile long lastOpenAttemptMillis;
     private volatile long loggedInSinceMillis;
     private volatile long geOverviewSinceMillis;
@@ -159,31 +161,28 @@ public class SmartFlipperPlugin extends Plugin {
             // this worker may only refresh market data; it must not navigate,
             // open/close GE interfaces, inspect slots, or submit another trade.
             boolean tradeActiveAtStart = executionInProgress.get();
-            if (!tradeActiveAtStart && !ensureGrandExchangeOpen()) {
-                return;
-            }
-            // Refresh the slot view before bankroll checks, so occupied offers
-            // remain visible even when the player has zero free inventory GP.
-            if (!tradeActiveAtStart && !executionInProgress.get()) {
+            if (!tradeActiveAtStart) {
+                if (!ensureWorkingBankroll() || !ensureGrandExchangeOpen()) return;
                 updateGeSlotStatus();
             }
 
-            Optional<Integer> inventoryGp = Microbot.getClientThread()
-                    .runOnClientThreadOptional(() -> Rs2Inventory.itemQuantity(995));
-            if (!inventoryGp.isPresent()) {
-                scanStatus = "Waiting for inventory snapshot";
-                return;
-            }
-            currentInventoryGp = inventoryGp.get();
-            long availableGp = Math.min((long) inventoryGp.get(), maxGpPerTrade());
-            if (availableGp <= 0 && !executionInProgress.get()) {
-                opportunities = List.of();
-                scanStatus = "No GP in inventory; checking bankroll is required before trading";
-                return;
-            }
-            // Keep market discovery alive while an active offer lifecycle temporarily
-            // locks GP in the GE. Execution still uses the real free inventory balance.
+            // During an active trade the scanner is deliberately market-data-only:
+            // no inventory reads, GE snapshots, navigation, widgets, or client actions.
             long scanBudget = maxGpPerTrade();
+            if (!tradeActiveAtStart) {
+                Optional<Integer> inventoryGp = Microbot.getClientThread()
+                        .runOnClientThreadOptional(() -> Rs2Inventory.itemQuantity(995));
+                if (!inventoryGp.isPresent()) {
+                    scanStatus = "Waiting for inventory snapshot";
+                    return;
+                }
+                currentInventoryGp = inventoryGp.get();
+                if (currentInventoryGp <= 0) {
+                    opportunities = List.of();
+                    scanStatus = "No GP available after bankroll check";
+                    return;
+                }
+            }
 
             long now = System.currentTimeMillis();
             long scanIntervalMillis = Math.max(15, SCAN_INTERVAL_SECONDS) * 1000L;
@@ -226,6 +225,107 @@ public class SmartFlipperPlugin extends Plugin {
             scanStatus = "Market data unavailable: " + failure.getMessage();
             log.warn("Smart Flipper market scan failed: {}", failure.getMessage());
         }
+    }
+
+    /**
+     * Ensure a usable GP float before travelling to/opening the GE.
+     * Bank access is disabled during an active trade and withdrawals are
+     * limited by the selected capital mode's per-trade budget.
+     */
+    private boolean ensureWorkingBankroll() {
+        if (!Microbot.isLoggedIn()) {
+            loggedInSinceMillis = 0;
+            scanStatus = "Waiting for login";
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        if (loggedInSinceMillis == 0) {
+            loggedInSinceMillis = now;
+            scanStatus = "Login detected; allowing client to settle";
+            return false;
+        }
+        if (now - loggedInSinceMillis < POST_LOGIN_SETTLE_MILLIS) {
+            scanStatus = "Waiting after login";
+            return false;
+        }
+        if (Microbot.getClientThread() == null) {
+            scanStatus = "Waiting for client";
+            return false;
+        }
+        Optional<Integer> inventory = Microbot.getClientThread()
+                .runOnClientThreadOptional(() -> Rs2Inventory.itemQuantity(995));
+        if (!inventory.isPresent()) {
+            scanStatus = "Waiting for inventory snapshot";
+            return false;
+        }
+        currentInventoryGp = inventory.get();
+        if (currentInventoryGp > 0) return true;
+
+        // A detail/setup page is returned to the overview without touching offers.
+        if (Rs2GrandExchange.isOfferScreenOpen() || Rs2GrandExchange.isOfferSetupOpen()) {
+            Rs2GrandExchange.backToOverview();
+            scanStatus = "Returning to GE overview before bank access";
+            return false;
+        }
+        if (Rs2GrandExchange.isOpen()) Rs2GrandExchange.closeExchange();
+
+        if (!Rs2Bank.isOpen()) {
+            if (now - lastBankWalkAttemptMillis >= 30_000L) {
+                lastBankWalkAttemptMillis = now;
+                scanStatus = "Walking to Grand Exchange bank";
+                boolean nearBank = Rs2Bank.walkToBank(BankLocation.GRAND_EXCHANGE);
+                if (!nearBank && !Rs2Bank.isOpen()) {
+                    scanStatus = "Travelling to Grand Exchange bank";
+                    return false;
+                }
+            } else {
+                scanStatus = "Travelling to Grand Exchange bank";
+                return false;
+            }
+        }
+
+        scanStatus = "Opening bank and checking GP";
+        if (!Rs2Bank.openBank()) {
+            scanStatus = "Bank not ready; will retry";
+            return false;
+        }
+        if (Rs2Bank.getBankLiveEpoch() <= 0) {
+            scanStatus = "Waiting for live bank contents";
+            return false;
+        }
+
+        int bankGp = Rs2Bank.count(995);
+        long targetFloat = Math.max(0L, (long) maxGpPerTrade() - currentInventoryGp);
+        int withdrawAmount = (int) Math.min((long) bankGp, Math.min(targetFloat, Integer.MAX_VALUE));
+        if (withdrawAmount <= 0) {
+            scanStatus = "No GP available in inventory or bank";
+            return false;
+        }
+        if (!Rs2Bank.setWithdrawAsItem()) {
+            scanStatus = "Could not set bank withdrawal to item mode";
+            return false;
+        }
+        scanStatus = "Withdrawing " + withdrawAmount + " GP";
+        if (!Rs2Bank.withdrawX(995, withdrawAmount)) {
+            scanStatus = "GP withdrawal failed; bank left open for inspection";
+            return false;
+        }
+        Optional<Integer> after = Microbot.getClientThread()
+                .runOnClientThreadOptional(() -> Rs2Inventory.itemQuantity(995));
+        if (!after.isPresent() || after.get() < currentInventoryGp + withdrawAmount) {
+            scanStatus = "GP withdrawal could not be verified; bank left open for inspection";
+            return false;
+        }
+        currentInventoryGp = after.get();
+        if (!Rs2Bank.closeBank()) {
+            scanStatus = "GP withdrawn, but bank did not close; waiting";
+            return false;
+        }
+        reachedGrandExchange = false;
+        lastWalkAttemptMillis = 0;
+        geOverviewSinceMillis = 0;
+        scanStatus = "Bankroll ready: " + currentInventoryGp + " GP";
+        return true;
     }
 
     /**
@@ -617,7 +717,6 @@ public class SmartFlipperPlugin extends Plugin {
         offerSubmitter = null;
         offerController = null;
         executionCoordinator = null;
-        executionInProgress.set(false);
         ownedOfferLedger = null;
         ownershipReconciler = null;
         geSlotStatus = "Stopped";
@@ -627,6 +726,7 @@ public class SmartFlipperPlugin extends Plugin {
         lastScanEpochMillis = 0;
         lastMarketScanEpochMillis = 0;
         lastWalkAttemptMillis = 0;
+        lastBankWalkAttemptMillis = 0;
         lastOpenAttemptMillis = 0;
         loggedInSinceMillis = 0;
         geOverviewSinceMillis = 0;
