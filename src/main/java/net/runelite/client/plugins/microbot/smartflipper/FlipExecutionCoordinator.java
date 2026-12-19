@@ -308,9 +308,9 @@ final class FlipExecutionCoordinator {
                 submitter.placeSell(initial.itemName(), initial.itemId(),
                         Math.toIntExact(buyCollection.getFilledQuantity()), Math.toIntExact(firstSellPrice));
         if (!firstSell.isConfirmed()) {
-            if (firstSell.isActionAttempted()) {
+            if (firstSell.isActionAttempted() || isPermanentSellPlacementFailure(firstSell.getMessage())) {
                 return ExecutionResult.failed(Status.RECOVERY_REQUIRED,
-                        "Sell submission was attempted but could not be verified: " + firstSell.getMessage());
+                        "Sell submission could not be safely confirmed: " + firstSell.getMessage());
             }
             PendingSellPosition held = new PendingSellPosition(-1, initial.itemId(),
                     initial.itemName(), buyCollection.getFilledQuantity(),
@@ -463,9 +463,9 @@ final class FlipExecutionCoordinator {
         GrandExchangeOfferSubmitter.PlacementResult placement = submitter.placeSell(
                 position.itemName(), position.itemId(), (int) remaining, (int) nextPrice);
         if (!placement.isConfirmed()) {
-            if (placement.isActionAttempted()) {
+            if (placement.isActionAttempted() || isPermanentSellPlacementFailure(placement.getMessage())) {
                 return SellMaintenanceResult.recovery(
-                        "Repriced sell was attempted but not verified: " + placement.getMessage());
+                        "Repriced sell could not be safely confirmed: " + placement.getMessage());
             }
             PendingSellPosition held = position.reoffer(-1, 0, System.currentTimeMillis(),
                     filledSinceLastCheck, netGpSinceLastCheck);
@@ -477,6 +477,14 @@ final class FlipExecutionCoordinator {
         if (updated == null) return SellMaintenanceResult.completed("Sell position fully reconciled.");
         return SellMaintenanceResult.updated(updated,
                 "Sell repriced to " + nextPrice + " GP; remaining items are resting in the GE.");
+    }
+
+    private boolean isPermanentSellPlacementFailure(String message) {
+        if (message == null) return true;
+        return message.contains("Not enough matching items")
+                || message.contains("Item name does not exactly match")
+                || message.contains("Invalid offer request")
+                || message.contains("GE ownership mismatch");
     }
 
     private int countAvailableGeSlots() {
