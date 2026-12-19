@@ -1101,7 +1101,10 @@ public class SmartFlipperPlugin extends Plugin {
             scanTask = null;
         }
         if (executionExecutor != null) {
-            executionExecutor.shutdown();
+            // Interrupt a worker parked in the global manual-pause wait as well
+            // as any polling sleep. The in-progress marker remains for recovery
+            // if a GE action was already accepted.
+            executionExecutor.shutdownNow();
             executionExecutor = null;
         }
         priceClient = null;
