@@ -24,10 +24,12 @@ import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @PluginDescriptor(
         name = "Smart Flipper",
@@ -63,6 +65,8 @@ public class SmartFlipperPlugin extends Plugin {
     private SmartFlipperOverlay overlay;
 
     private ScheduledExecutorService scannerExecutor;
+    private ExecutorService executionExecutor;
+    private final AtomicBoolean executionInProgress = new AtomicBoolean(false);
     private WikiPriceClient priceClient;
     private ScanHistoryWriter historyWriter;
     private ExecutionHistoryWriter executionHistoryWriter;
@@ -118,6 +122,11 @@ public class SmartFlipperPlugin extends Plugin {
         executionCoordinator = new FlipExecutionCoordinator(geGateway, offerSubmitter,
                 offerController, priceClient, MAX_QUOTE_AGE_SECONDS,
                 MINIMUM_VOLUME_5M, MINIMUM_RETURN_PERCENT, 2.0);
+        executionExecutor = Executors.newSingleThreadExecutor(r -> {
+            Thread thread = new Thread(r, "SmartFlipper-TradeExecutor");
+            thread.setDaemon(true);
+            return thread;
+        });
         scannerExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread thread = new Thread(r, "SmartFlipper-MarketScanner");
             thread.setDaemon(true);
@@ -157,11 +166,14 @@ public class SmartFlipperPlugin extends Plugin {
             }
             currentInventoryGp = inventoryGp.get();
             long availableGp = Math.min((long) inventoryGp.get(), maxGpPerTrade());
-            if (availableGp <= 0) {
+            if (availableGp <= 0 && !executionInProgress.get()) {
                 opportunities = List.of();
-                scanStatus = "No GP in inventory; add coins to scan affordable items";
+                scanStatus = "No GP in inventory; checking bankroll is required before trading";
                 return;
             }
+            // Keep market discovery alive while an active offer lifecycle temporarily
+            // locks GP in the GE. Execution still uses the real free inventory balance.
+            long scanBudget = maxGpPerTrade();
 
             long now = System.currentTimeMillis();
             long scanIntervalMillis = Math.max(15, SCAN_INTERVAL_SECONDS) * 1000L;
@@ -179,7 +191,7 @@ public class SmartFlipperPlugin extends Plugin {
                     MINIMUM_VOLUME_5M,
                     MINIMUM_RETURN_PERCENT,
                     status -> scanStatus = status);
-            List<Opportunity> found = scanner.scan(availableGp, starterItems);
+            List<Opportunity> found = scanner.scan(scanBudget, starterItems);
             opportunities = found;
             lastScanEpochMillis = System.currentTimeMillis();
             if (historyWriter != null) {
@@ -431,6 +443,27 @@ public class SmartFlipperPlugin extends Plugin {
             return;
         }
 
+        if (!executionInProgress.compareAndSet(false, true)) {
+            scanStatus = "Scanning market while the current flip is active";
+            return;
+        }
+        final FlipPlanBuilder.Plan planToExecute = selectedPlan;
+        final long executionBudget = budget;
+        try {
+            if (executionExecutor == null || executionExecutor.isShutdown()) {
+                throw new IllegalStateException("Trade executor is not available");
+            }
+            executionExecutor.submit(() -> executePlan(planToExecute, executionBudget));
+            scanStatus = "Buy candidate queued: " + planToExecute.opportunity().itemName();
+        } catch (RuntimeException rejected) {
+            executionInProgress.set(false);
+            scanStatus = "Could not queue live trade: " + rejected.getMessage();
+            log.error("Smart Flipper could not queue live execution", rejected);
+        }
+    }
+
+    private void executePlan(FlipPlanBuilder.Plan selectedPlan, long budget) {
+        ExecutionHistoryWriter executionHistory = executionHistoryWriter;
         try {
             if (inProgressFlagPath == null) {
                 scanStatus = "Live trading unavailable: execution marker path is missing.";
@@ -483,6 +516,9 @@ public class SmartFlipperPlugin extends Plugin {
             pauseExecution("Unexpected execution error: " + failure.getMessage());
             log.error("Smart Flipper stopped live trading after an unexpected error", failure);
         }
+        } finally {
+            executionInProgress.set(false);
+        }
     }
 
     private void pauseExecution(String reason) {
@@ -530,6 +566,10 @@ public class SmartFlipperPlugin extends Plugin {
             scannerExecutor = null;
             scanTask = null;
         }
+        if (executionExecutor != null) {
+            executionExecutor.shutdown();
+            executionExecutor = null;
+        }
         priceClient = null;
         historyWriter = null;
         executionHistoryWriter = null;
@@ -537,6 +577,7 @@ public class SmartFlipperPlugin extends Plugin {
         offerSubmitter = null;
         offerController = null;
         executionCoordinator = null;
+        executionInProgress.set(false);
         ownedOfferLedger = null;
         ownershipReconciler = null;
         geSlotStatus = "Stopped";
