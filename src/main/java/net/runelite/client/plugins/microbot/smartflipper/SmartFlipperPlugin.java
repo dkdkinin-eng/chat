@@ -304,6 +304,7 @@ public class SmartFlipperPlugin extends Plugin {
             // An already-open bank may predate this plugin's live cache.
             // Reopen it once so Microbot can receive a fresh bank-container event.
             Rs2Bank.closeBank();
+            lastBankWalkAttemptMillis = 0;
             scanStatus = "Refreshing live bank contents";
             return false;
         }
