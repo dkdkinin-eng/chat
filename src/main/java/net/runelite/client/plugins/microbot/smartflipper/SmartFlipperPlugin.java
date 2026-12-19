@@ -281,8 +281,8 @@ public class SmartFlipperPlugin extends Plugin {
             Optional<Boolean> membersWorldSnapshot = Microbot.getClientThread()
                     .runOnClientThreadOptional(() -> {
                         net.runelite.api.Client client = Microbot.getClient();
-                        return client != null && client.getWorldType() != null
-                                && client.getWorldType().contains(net.runelite.api.WorldType.MEMBERS);
+                        if (client == null || client.getWorldType() == null) return null;
+                        return client.getWorldType().contains(net.runelite.api.WorldType.MEMBERS);
                     });
             if (!membersWorldSnapshot.isPresent()) {
                 scanStatus = "Waiting for world-state snapshot";
