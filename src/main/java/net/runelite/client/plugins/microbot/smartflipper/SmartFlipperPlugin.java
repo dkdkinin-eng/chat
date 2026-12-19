@@ -674,7 +674,7 @@ public class SmartFlipperPlugin extends Plugin {
                         scanStatus = navigationStatus.contains("UNREACHABLE")
                                 ? "Bank route unavailable; waiting before retry"
                                 : "Waiting for full bank route";
-                        if (currentInventoryGp > 0 && navigationStatus.contains("UNREACHABLE")) {
+                        if (currentInventoryGp > 0 && (navigationStatus.contains("UNREACHABLE") || navigationStatus.contains("EXIT"))) {
                             bankrollCheckComplete = true;
                             return true;
                         }
