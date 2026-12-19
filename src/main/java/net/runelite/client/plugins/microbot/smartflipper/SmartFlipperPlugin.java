@@ -640,7 +640,12 @@ public class SmartFlipperPlugin extends Plugin {
         if (book == null || book.size() == 0 || executionPaused
                 || !geSnapshotValid || gateway == null) return false;
         Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = gateway.snapshot();
-        if (!snapshot.isPresent()) return false;
+        if (!snapshot.isPresent()) {
+            geSnapshotValid = false;
+            geSlotStatus = gateway.getLastSnapshotDiagnostic();
+            scanStatus = "Waiting for a fresh GE snapshot before sell maintenance.";
+            return true;
+        }
         long now = System.currentTimeMillis();
         for (PendingSellPosition position : book.snapshot()) {
             Long retryAfter = pendingSellRetryAfterMillis.get(position.itemId());
