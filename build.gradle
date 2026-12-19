@@ -3,7 +3,7 @@ plugins {
 }
 
 group = 'com.dkdkinin'
-version = '0.1.0'
+version = '0.1.1'
 
 def microbotClientVersion = providers.gradleProperty('microbotClientVersion').getOrElse('2.6.74')
 
