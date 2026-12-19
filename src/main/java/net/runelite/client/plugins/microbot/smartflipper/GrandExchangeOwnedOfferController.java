@@ -40,7 +40,8 @@ final class GrandExchangeOwnedOfferController {
 
     Result cancelAndCollect(int slot, int itemId,
                             com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side side) {
-        if (!ScriptPauseController.awaitResume()) {
+        if (Thread.currentThread().isInterrupted() || !ScriptPauseController.awaitResume()
+                    || Thread.currentThread().isInterrupted()) {
             return Result.failed("Paused or interrupted before managing the owned offer.");
         }
         // Ledger methods synchronize their own short reads/writes. Do not hold
@@ -226,7 +227,8 @@ final class GrandExchangeOwnedOfferController {
             com.dkdkinin.smartflipper.market.OwnedOfferLedger.OwnedOffer owned) {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CANCEL_TIMEOUT_MILLIS);
         while (System.nanoTime() < deadline) {
-            if (!ScriptPauseController.awaitResume()) return false;
+            if (Thread.currentThread().isInterrupted() || !ScriptPauseController.awaitResume()
+                    || Thread.currentThread().isInterrupted()) return false;
             Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = gateway.snapshot();
             if (snapshot.isPresent()) {
                 GrandExchangeReadOnlyGateway.SlotSnapshot current = snapshot.get().get(slot);
