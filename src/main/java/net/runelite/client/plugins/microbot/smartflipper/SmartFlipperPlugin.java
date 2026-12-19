@@ -845,7 +845,7 @@ public class SmartFlipperPlugin extends Plugin {
      * Navigation and GE interaction use Microbot's supported helpers; no screen coordinates.
      */
     private boolean ensureGrandExchangeOpen() {
-        if (!Microbot.isLoggedIn()) {
+        if (!sessionReady) {
             reachedGrandExchange = false;
             loggedInSinceMillis = 0;
             geOverviewSinceMillis = 0;
@@ -1246,7 +1246,7 @@ public class SmartFlipperPlugin extends Plugin {
             scanStatus = "Automation paused: manual recovery required. See recovery-required.flag.";
             return;
         }
-        if (!Microbot.isLoggedIn()) {
+        if (!sessionReady) {
             scanStatus = "Automated trading waiting for login.";
             return;
         }
@@ -1494,7 +1494,7 @@ public class SmartFlipperPlugin extends Plugin {
             return false;
         }
         lastAutomaticRecoveryAttemptMillis = now;
-        if (!Microbot.isLoggedIn()) {
+        if (!sessionReady) {
             scanStatus = "Recovery waiting for login";
             return false;
         }
