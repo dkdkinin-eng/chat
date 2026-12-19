@@ -157,7 +157,8 @@ public class SmartFlipperPlugin extends Plugin {
                     priceClient,
                     MAX_QUOTE_AGE_SECONDS,
                     MINIMUM_VOLUME_5M,
-                    MINIMUM_RETURN_PERCENT);
+                    MINIMUM_RETURN_PERCENT,
+                    status -> scanStatus = status);
             List<Opportunity> found = scanner.scan();
             opportunities = found;
             lastScanEpochMillis = System.currentTimeMillis();
