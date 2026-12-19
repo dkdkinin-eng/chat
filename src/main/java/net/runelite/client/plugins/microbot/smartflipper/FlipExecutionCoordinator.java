@@ -612,8 +612,18 @@ final class FlipExecutionCoordinator {
      * Await resume only from this worker thread, never the client/UI thread.
      */
     private boolean awaitResumeOrStop() {
-        return !stopRequested.get() && !Thread.currentThread().isInterrupted()
-                && ScriptPauseController.awaitResume()
+        if (stopRequested.get() || Thread.currentThread().isInterrupted()) return false;
+        if (!ScriptPauseController.awaitResume()) return false;
+        if (stopRequested.get() || Thread.currentThread().isInterrupted()) return false;
+        if (Microbot.getClientThread() == null) return false;
+        Optional<Boolean> session = Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            net.runelite.api.Client client = Microbot.getClient();
+            net.runelite.api.Player player = client == null ? null : client.getLocalPlayer();
+            return client != null
+                    && client.getGameState() == net.runelite.api.GameState.LOGGED_IN
+                    && player != null && player.getWorldLocation() != null;
+        });
+        return session.orElse(false)
                 && !stopRequested.get() && !Thread.currentThread().isInterrupted();
     }
 
