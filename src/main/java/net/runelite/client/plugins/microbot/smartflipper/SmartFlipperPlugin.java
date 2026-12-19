@@ -45,7 +45,7 @@ public class SmartFlipperPlugin extends Plugin {
     // Internal policy values are constants, not Config methods. RuneLite's
     // Config proxy only supports registered @ConfigItem methods.
     private static final int MAX_QUOTE_AGE_SECONDS = 180;
-    private static final int MINIMUM_VOLUME_5M = 25;
+    private static final int MINIMUM_VOLUME_5M = 1;
     private static final double MINIMUM_RETURN_PERCENT = 1.0;
     private static final int SCAN_INTERVAL_SECONDS = 15;
     private static final int MINIMUM_NET_PROFIT_PER_ITEM = 10;
@@ -149,7 +149,7 @@ public class SmartFlipperPlugin extends Plugin {
             }
 
             Optional<Integer> inventoryGp = Microbot.getClientThread()
-                    .runOnClientThreadOptional(() -> Rs2Inventory.count(995));
+                    .runOnClientThreadOptional(() -> Rs2Inventory.itemQuantity(995));
             if (!inventoryGp.isPresent()) {
                 scanStatus = "Waiting for inventory snapshot";
                 return;
@@ -187,7 +187,7 @@ public class SmartFlipperPlugin extends Plugin {
                     log.warn("Could not save Smart Flipper scan history: {}", historyFailure.getMessage());
                 }
             }
-            scanStatus = found.size() + " candidate items";
+            if (!found.isEmpty()) scanStatus = found.size() + " candidate items";
             maybeExecute(found);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
@@ -386,7 +386,7 @@ public class SmartFlipperPlugin extends Plugin {
         }
 
         Optional<Integer> inventoryGp = Microbot.getClientThread()
-                .runOnClientThreadOptional(() -> Rs2Inventory.count(995));
+                .runOnClientThreadOptional(() -> Rs2Inventory.itemQuantity(995));
         if (!inventoryGp.isPresent() || inventoryGp.get() <= 0) {
             scanStatus = "Live trading: no GP available in inventory.";
             return;
