@@ -79,7 +79,7 @@ public class SmartFlipperPlugin extends Plugin {
 
     private ExecutorService scannerExecutor;
     private ExecutorService executionExecutor;
-    private ExecutorService navigationExecutor;
+    private volatile ExecutorService navigationExecutor;
     private final AtomicBoolean navigationInProgress = new AtomicBoolean(false);
     private volatile String navigationTarget = "";
     private volatile String navigationStatus = "Not started";
@@ -200,7 +200,7 @@ public class SmartFlipperPlugin extends Plugin {
         offerController = new GrandExchangeOwnedOfferController(geGateway, ownedOfferLedger);
         executionCoordinator = new FlipExecutionCoordinator(geGateway, offerSubmitter,
                 offerController, priceClient, MAX_QUOTE_AGE_SECONDS,
-                MINIMUM_VOLUME_5M, MINIMUM_RETURN_PERCENT, 2.0);
+                MINIMUM_VOLUME_5M, MINIMUM_RETURN_PERCENT, 2.0, () -> sessionReady);
         executionExecutor = Executors.newSingleThreadExecutor(r -> {
             Thread thread = new Thread(r, "SmartFlipper-TradeExecutor");
             thread.setDaemon(true);
