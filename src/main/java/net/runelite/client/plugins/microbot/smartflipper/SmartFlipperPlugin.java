@@ -521,9 +521,11 @@ public class SmartFlipperPlugin extends Plugin {
             log.warn("Smart Flipper GE snapshot rejected by ownership audit: {}", geSlotStatus);
             return;
         }
-        long occupied = reconciled.slots().stream()
-                .filter(slot -> slot.status() != com.dkdkinin.smartflipper.market.OfferOwnershipReconciler.Status.AVAILABLE
-                        && slot.status() != com.dkdkinin.smartflipper.market.OfferOwnershipReconciler.Status.RELEASED_EMPTY)
+        long occupied = snapshot.get().stream()
+                .filter(GrandExchangeReadOnlyGateway.SlotSnapshot::isOccupied)
+                .count();
+        long available = snapshot.get().stream()
+                .filter(GrandExchangeReadOnlyGateway.SlotSnapshot::isAvailable)
                 .count();
         long owned = reconciled.slots().stream()
                 .filter(slot -> slot.status() == com.dkdkinin.smartflipper.market.OfferOwnershipReconciler.Status.OWNED_MATCH)
@@ -536,15 +538,13 @@ public class SmartFlipperPlugin extends Plugin {
                 .count();
         foreignOfferCount = foreign;
         mismatchedOfferCount = mismatched;
-        Optional<String> nativeAvailableSlots = Microbot.getClientThread()
-                .runOnClientThreadOptional(() ->
-                        java.util.Arrays.toString(Rs2GrandExchange.getAvailableSlots()));
+        // The gateway snapshot is the single source of truth here. Do not call
+        // getAvailableSlots() a second time outside its guarded fallback path:
+        // a helper exception here used to abort the whole scan before trading.
         geSnapshotValid = true;
         geSlotStatus = gateway.getLastSnapshotDiagnostic() + " | "
-                + occupied + " occupied, " + (8 - occupied) + " free"
-                + "; owned " + owned + ", foreign " + foreign + ", mismatch " + mismatched
-                + " | Microbot available: "
-                + nativeAvailableSlots.orElse("unavailable");
+                + occupied + " occupied, " + available + " available"
+                + "; owned " + owned + ", foreign " + foreign + ", mismatch " + mismatched;
         log.info("Smart Flipper GE slot audit: {}", geSlotStatus);
     }
 
