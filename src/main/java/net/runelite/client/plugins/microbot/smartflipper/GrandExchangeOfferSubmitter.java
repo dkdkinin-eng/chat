@@ -81,20 +81,20 @@ final class GrandExchangeOfferSubmitter {
         if (side == OwnedOfferLedger.Side.BUY) {
             long requiredGp = (long) quantity * price;
             Optional<Long> gpBalance = Microbot.getClientThread().runOnClientThreadOptional(
-                    () -> (long) net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory.count(995));
+                    () -> (long) net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory.itemQuantity(995));
             if (!gpBalance.isPresent() || gpBalance.get() < requiredGp) {
                 return PlacementResult.failed("Not enough unreserved GP is present in inventory for this buy offer.");
             }
         }
         if (side == OwnedOfferLedger.Side.SELL) {
             Optional<Long> sellableQuantity = Microbot.getClientThread().runOnClientThreadOptional(() -> {
-                long count = net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory.count(itemId);
+                long count = net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory.itemQuantity(itemId);
                 net.runelite.api.ItemComposition composition =
                         Microbot.getRs2ItemManager().getItemComposition(itemId);
                 if (composition == null) return -1L;
                 int linkedNoteId = composition.getLinkedNoteId();
                 if (linkedNoteId > 0 && linkedNoteId != itemId) {
-                    count += net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory.count(linkedNoteId);
+                    count += net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory.itemQuantity(linkedNoteId);
                 }
                 return count;
             });
