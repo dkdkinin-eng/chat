@@ -267,7 +267,7 @@ public class SmartFlipperPlugin extends Plugin {
         if (currentInventoryGp >= targetFloat) return true;
 
         // A detail/setup page is returned to the overview without touching offers.
-        if (Rs2GrandExchange.isOfferScreenOpen() || Rs2GrandExchange.isOfferSetupOpen()) {
+        if (Rs2GrandExchange.isOfferScreenOpen() || net.runelite.client.plugins.microbot.util.widget.Rs2Widget.isWidgetVisible(net.runelite.api.gameval.InterfaceID.GeOffers.SETUP)) {
             Rs2GrandExchange.backToOverview();
             scanStatus = "Returning to GE overview before bank access";
             return false;
