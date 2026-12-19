@@ -147,9 +147,9 @@ public class SmartFlipperPlugin extends Plugin {
         });
         scheduleScanner();
         if (executionPaused) {
-            log.warn("Live trading paused: recovery flag exists at {}", recoveryFlagPath);
+            log.warn("Automated trading paused: recovery flag exists at {}", recoveryFlagPath);
         }
-        log.info("Smart Flipper started. Live trading is enabled by default; disable it to test without placing offers.");
+        log.info("Smart Flipper started. Progressive automated GE trading is active.");
     }
 
     private void scheduleScanner() {
@@ -583,23 +583,16 @@ public class SmartFlipperPlugin extends Plugin {
     }
 
     private int maxGpPerTrade() {
-        switch (config.capitalMode()) {
-            case MEDIUM_GP: return 99_999;
-            case HIGH_GP: return Integer.MAX_VALUE;
-            case LOW_GP:
-            default: return 9_999;
-        }
+        // Progressive mode has no fixed bankroll tier ceiling. CapitalAwarePolicy
+        // scales each order to the actual available GP and item buy limit.
+        return Integer.MAX_VALUE;
     }
 
     private void maybeExecute(List<Opportunity> found) {
         FlipExecutionCoordinator coordinator = executionCoordinator;
         ExecutionHistoryWriter executionHistory = executionHistoryWriter;
-        if (!config.liveTradingEnabled()) {
-            scanStatus = "Live trading disabled in settings";
-            return;
-        }
         if (coordinator == null) {
-            scanStatus = "Live trading unavailable: executor is not initialized";
+            scanStatus = "Automated trading unavailable: executor is not initialized";
             return;
         }
         if (executionPaused) {
@@ -607,14 +600,14 @@ public class SmartFlipperPlugin extends Plugin {
             return;
         }
         if (!Microbot.isLoggedIn()) {
-            scanStatus = "Live trading waiting for login.";
+            scanStatus = "Automated trading waiting for login.";
             return;
         }
         // Foreign offers belong to the player, not this plugin. They occupy
         // their own slots but must not prevent use of other confirmed-empty slots.
         // An ownership mismatch on a slot we registered remains a hard stop.
         if (!geSnapshotValid || mismatchedOfferCount > 0) {
-            scanStatus = "Live trading blocked by GE slot audit: " + geSlotStatus;
+            scanStatus = "Automated trading blocked by GE slot audit: " + geSlotStatus;
             return;
         }
         if (!Rs2GrandExchange.isOpen() || Rs2GrandExchange.isOfferScreenOpen()) {
@@ -629,7 +622,7 @@ public class SmartFlipperPlugin extends Plugin {
         Optional<Integer> inventoryGp = Microbot.getClientThread()
                 .runOnClientThreadOptional(() -> Rs2Inventory.itemQuantity(995));
         if (!inventoryGp.isPresent() || inventoryGp.get() <= 0) {
-            scanStatus = "Live trading: no GP available in inventory.";
+            scanStatus = "Automated trading: no GP available in inventory.";
             return;
         }
         long budget = Math.min((long) inventoryGp.get(), maxGpPerTrade());
@@ -684,7 +677,7 @@ public class SmartFlipperPlugin extends Plugin {
             scanStatus = "Buy candidate queued: " + planToExecute.opportunity().itemName();
         } catch (RuntimeException rejected) {
             executionInProgress.set(false);
-            scanStatus = "Could not queue live trade: " + rejected.getMessage();
+            scanStatus = "Could not queue automated trade: " + rejected.getMessage();
             log.error("Smart Flipper could not queue live execution", rejected);
         }
     }
@@ -711,7 +704,7 @@ public class SmartFlipperPlugin extends Plugin {
                     selectedPlan.quantity(), selectedPlan.opportunity().estimatedBuyPrice(), budget);
             FlipExecutionCoordinator.ExecutionResult result = coordinator.executeOne(
                     selectedPlan, MINIMUM_NET_PROFIT_PER_ITEM);
-            scanStatus = "Live trade " + result.getStatus() + ": " + result.getMessage();
+            scanStatus = "Automated trade " + result.getStatus() + ": " + result.getMessage();
             if (result.getStatus() == FlipExecutionCoordinator.Status.NO_FILL) {
                 long cooldownUntil = System.currentTimeMillis() + NO_FILL_ITEM_COOLDOWN_MILLIS;
                 noFillCooldownUntil.put(selectedPlan.opportunity().itemId(), cooldownUntil);
