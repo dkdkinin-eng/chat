@@ -5,6 +5,9 @@ import com.google.inject.Provides;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
+import net.runelite.api.events.GameStateChanged;
+import net.runelite.api.events.GameTick;
+import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.ui.overlay.OverlayManager;
 import com.dkdkinin.smartflipper.market.FlipPlanBuilder;
 import com.dkdkinin.smartflipper.market.MarketScanner;
@@ -250,22 +253,26 @@ public class SmartFlipperPlugin extends Plugin {
                 && System.currentTimeMillis() - workflowErrorAtMillis >= 5_000L;
     }
 
-    void refreshSessionReadySnapshot() {
-        if (Microbot.getClientThread() == null) {
-            sessionReady = false;
-            return;
+    private void updateSessionReadiness(boolean ready) {
+        if (sessionReady && !ready) sessionGeneration++;
+        sessionReady = ready;
+    }
+
+    @Subscribe
+    public void onGameStateChanged(GameStateChanged event) {
+        if (event.getGameState() != net.runelite.api.GameState.LOGGED_IN) {
+            updateSessionReadiness(false);
         }
-        Optional<Boolean> ready = Microbot.getClientThread().runOnClientThreadOptional(() -> {
-            net.runelite.api.Client client = Microbot.getClient();
-            if (client == null || client.getGameState() != net.runelite.api.GameState.LOGGED_IN) {
-                return false;
-            }
-            net.runelite.api.Player player = client.getLocalPlayer();
-            return player != null && player.getWorldLocation() != null;
-        });
-        boolean nextReady = ready.orElse(false);
-        if (sessionReady && !nextReady) sessionGeneration++;
-        sessionReady = nextReady;
+    }
+
+    @Subscribe
+    public void onGameTick(GameTick event) {
+        net.runelite.api.Client client = Microbot.getClient();
+        net.runelite.api.Player player = client == null ? null : client.getLocalPlayer();
+        boolean ready = client != null
+                && client.getGameState() == net.runelite.api.GameState.LOGGED_IN
+                && player != null && player.getWorldLocation() != null;
+        updateSessionReadiness(ready);
     }
 
     void onWorkflowWaitingForLogin() {
