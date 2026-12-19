@@ -54,7 +54,7 @@ final class GrandExchangeOwnedOfferController {
             return Result.failed("Offer management must run off the client thread.");
         }
         if (!Microbot.isLoggedIn() || !Rs2GrandExchange.isOpen()
-                || Rs2GrandExchange.isOfferScreenOpen()) {
+                || Rs2GrandExchange.isOfferScreenOpen() || Rs2GrandExchange.isOfferSetupOpen()) {
             return Result.failed("Log in and open the GE overview before managing an offer.");
         }
         Optional<com.dkdkinin.smartflipper.market.OwnedOfferLedger.OwnedOffer> ownedOptional =
