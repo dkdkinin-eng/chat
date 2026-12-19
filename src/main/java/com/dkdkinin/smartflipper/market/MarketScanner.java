@@ -8,25 +8,89 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
 
 /** Fetches public market data and ranks candidate flips. */
 public final class MarketScanner {
     private final WikiPriceClient client;
     private final long maxQuoteAgeSeconds, minimumVolume5m;
     private final double minimumReturnPercent;
+    private final Consumer<String> progress;
 
     public MarketScanner(WikiPriceClient client, long maxQuoteAgeSeconds,
                          long minimumVolume5m, double minimumReturnPercent) {
+        this(client, maxQuoteAgeSeconds, minimumVolume5m, minimumReturnPercent, ignored -> { });
+    }
+
+    public MarketScanner(WikiPriceClient client, long maxQuoteAgeSeconds,
+                         long minimumVolume5m, double minimumReturnPercent,
+                         Consumer<String> progress) {
+        if (client == null || progress == null) {
+            throw new IllegalArgumentException("client and progress callback are required");
+        }
         this.client = client;
         this.maxQuoteAgeSeconds = maxQuoteAgeSeconds;
         this.minimumVolume5m = minimumVolume5m;
         this.minimumReturnPercent = minimumReturnPercent;
+        this.progress = progress;
     }
 
     public List<Opportunity> scan() throws IOException, InterruptedException {
-        Map<Integer, PriceSnapshot> prices = client.fetchLatest();
-        Map<Integer, FiveMinuteSnapshot> fiveMinute = client.fetchFiveMinuteSnapshots();
+        progress.accept("Fetching live prices and volume");
+        // These endpoints are independent. Fetch them concurrently so one slow
+        // response does not add its timeout after the other endpoint's timeout.
+        CompletableFuture<Map<Integer, PriceSnapshot>> pricesFuture =
+                CompletableFuture.supplyAsync(() -> {
+                    try {
+                        return client.fetchLatest();
+                    } catch (IOException | InterruptedException failure) {
+                        if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+                        throw new CompletionException(failure);
+                    }
+                });
+        CompletableFuture<Map<Integer, FiveMinuteSnapshot>> volumeFuture =
+                CompletableFuture.supplyAsync(() -> {
+                    try {
+                        return client.fetchFiveMinuteSnapshots();
+                    } catch (IOException | InterruptedException failure) {
+                        if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+                        throw new CompletionException(failure);
+                    }
+                });
+
+        final Map<Integer, PriceSnapshot> prices;
+        final Map<Integer, FiveMinuteSnapshot> fiveMinute;
+        try {
+            CompletableFuture.allOf(pricesFuture, volumeFuture).get();
+            prices = pricesFuture.join();
+            fiveMinute = volumeFuture.join();
+        } catch (InterruptedException interrupted) {
+            pricesFuture.cancel(true);
+            volumeFuture.cancel(true);
+            Thread.currentThread().interrupt();
+            throw interrupted;
+        } catch (ExecutionException | CompletionException failure) {
+            pricesFuture.cancel(true);
+            volumeFuture.cancel(true);
+            Throwable cause = failure.getCause();
+            if (cause instanceof CompletionException && cause.getCause() != null) {
+                cause = cause.getCause();
+            }
+            if (cause instanceof IOException) throw (IOException) cause;
+            if (cause instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+                throw (InterruptedException) cause;
+            }
+            throw new IOException("Could not retrieve market prices: "
+                    + (cause == null ? failure.getMessage() : cause.getMessage()), cause);
+        }
+
+        progress.accept("Loading item mapping");
         JsonArray mapping = client.fetchMapping();
+        progress.accept("Evaluating market opportunities");
         List<Opportunity> results = new ArrayList<>();
         for (JsonElement element : mapping) {
             JsonObject item = element.getAsJsonObject();
