@@ -152,9 +152,9 @@ public class SmartFlipperPlugin extends Plugin {
             updateGeSlotStatus();
             MarketScanner scanner = new MarketScanner(
                     priceClient,
-                    config.maxQuoteAgeSeconds(),
-                    config.minimumVolume5m(),
-                    config.minimumReturnPercent());
+                    MAX_QUOTE_AGE_SECONDS,
+                    MINIMUM_VOLUME_5M,
+                    MINIMUM_RETURN_PERCENT);
             List<Opportunity> found = scanner.scan();
             opportunities = found;
             lastScanEpochMillis = System.currentTimeMillis();
@@ -354,7 +354,7 @@ public class SmartFlipperPlugin extends Plugin {
             scanStatus = "Live trading: executing one bounded flip for "
                     + selectedPlan.opportunity().itemName();
             FlipExecutionCoordinator.ExecutionResult result = coordinator.executeOne(
-                    selectedPlan, config.minimumNetProfitPerItem());
+                    selectedPlan, MINIMUM_NET_PROFIT_PER_ITEM);
             scanStatus = "Live trade " + result.getStatus() + ": " + result.getMessage();
             log.info("Smart Flipper execution {}: {}", result.getStatus(), result.getMessage());
             if (executionHistory != null) {
