@@ -73,6 +73,7 @@ public class SmartFlipperPlugin extends Plugin {
     private com.dkdkinin.smartflipper.market.OwnedOfferLedger ownedOfferLedger;
     private com.dkdkinin.smartflipper.market.OfferOwnershipReconciler ownershipReconciler;
     private volatile String geSlotStatus = "Not checked";
+    private volatile long currentInventoryGp;
     private ScheduledFuture<?> scanTask;
     private volatile List<Opportunity> opportunities = List.of();
     private volatile String scanStatus = "Waiting for first scan";
@@ -154,6 +155,7 @@ public class SmartFlipperPlugin extends Plugin {
                 scanStatus = "Waiting for inventory snapshot";
                 return;
             }
+            currentInventoryGp = inventoryGp.get();
             long availableGp = Math.min((long) inventoryGp.get(), maxGpPerTrade());
             if (availableGp <= 0) {
                 opportunities = List.of();
@@ -478,6 +480,10 @@ public class SmartFlipperPlugin extends Plugin {
         return geSlotStatus;
     }
 
+    long getCurrentInventoryGp() {
+        return currentInventoryGp;
+    }
+
     List<Opportunity> getOpportunities() {
         return opportunities;
     }
@@ -509,6 +515,7 @@ public class SmartFlipperPlugin extends Plugin {
         ownedOfferLedger = null;
         ownershipReconciler = null;
         geSlotStatus = "Stopped";
+        currentInventoryGp = 0;
         opportunities = List.of();
         scanStatus = "Stopped";
         lastScanEpochMillis = 0;
