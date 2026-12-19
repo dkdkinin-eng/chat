@@ -1182,9 +1182,11 @@ public class SmartFlipperPlugin extends Plugin {
                     break;
                 case COMPLETED:
                     workerBook.removeByItemId(position.itemId());
-                    pendingSellStore.save(pendingSellBook.snapshot());
-                    pendingSellRetryAfterMillis.remove(position.itemId());
-                    scanStatus = result.getMessage();
+                    workerStore.save(workerBook.snapshot());
+                    if (workerGeneration == sessionGeneration) {
+                        pendingSellRetryAfterMillis.remove(position.itemId());
+                        scanStatus = result.getMessage();
+                    }
                     break;
                 case NOT_DUE:
                 case WAITING:
