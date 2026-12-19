@@ -33,7 +33,7 @@ class MarketScannerBudgetTest {
     void rejectsMissingOrInvalidBudget() {
         assertFalse(MarketScanner.isWithinUnitBudget(null, 4_000));
         assertFalse(MarketScanner.isWithinUnitBudget(
-                new PriceSnapshot(1, 100, 200, 1, 1, 1_800_000_000L), 4_000));
+                new PriceSnapshot(1, 0, 200, 1_800_000_000L, 1_800_000_000L, 1_800_000_000L), 4_000));
         assertFalse(MarketScanner.isWithinUnitBudget(
                 new PriceSnapshot(1, 100, 200, 1_800_000_000L, 1_800_000_000L, 1_800_000_000L), 0));
     }
