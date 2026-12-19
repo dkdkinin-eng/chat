@@ -56,6 +56,15 @@ public class SmartFlipperOverlay extends OverlayPanel {
                 .left("Inventory GP")
                 .right(String.format(Locale.ENGLISH, "%,d", plugin.getCurrentInventoryGp()))
                 .build());
+        panelComponent.getChildren().add(TitleComponent.builder()
+                .text("GE SLOTS")
+                .color(ACCENT)
+                .build());
+        for (String slotLine : plugin.getGeSlotLines()) {
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left(compact(slotLine, 27))
+                    .build());
+        }
 
         List<Opportunity> candidates = plugin.getOpportunities();
         int shown = Math.min(MAX_CANDIDATES, candidates.size());
