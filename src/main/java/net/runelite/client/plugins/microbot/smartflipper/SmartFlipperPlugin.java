@@ -273,7 +273,9 @@ public class SmartFlipperPlugin extends Plugin {
             return false;
         }
         currentInventoryGp = inventory.get();
-        if (currentInventoryGp <= 0) bankrollCheckComplete = false;
+        // Bank access is a once-per-login check, not a condition tied to the
+        // current inventory balance. Resetting this at 0 GP caused an empty
+        // bank to be reopened every five seconds forever.
         if (bankrollCheckComplete) {
             scanStatus = currentInventoryGp > 0
                     ? "Using available inventory GP: " + currentInventoryGp
