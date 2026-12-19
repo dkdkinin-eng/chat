@@ -154,7 +154,12 @@ public class SmartFlipperPlugin extends Plugin {
             return;
         }
         try {
-            if (!ensureGrandExchangeOpen()) {
+            // The trade worker owns every GE/client interaction for the full
+            // buy -> collect -> sell -> collect lifecycle. While it is active,
+            // this worker may only refresh market data; it must not navigate,
+            // open/close GE interfaces, inspect slots, or submit another trade.
+            boolean tradeActiveAtStart = executionInProgress.get();
+            if (!tradeActiveAtStart && !ensureGrandExchangeOpen()) {
                 return;
             }
 
@@ -183,14 +188,21 @@ public class SmartFlipperPlugin extends Plugin {
             }
             lastMarketScanEpochMillis = now;
 
-            updateGeSlotStatus();
+            // Never audit or reconcile GE slots while the execution worker
+            // may be changing them. Market-price discovery is read-only and
+            // can continue independently while an offer is waiting to fill.
+            if (!tradeActiveAtStart && !executionInProgress.get()) {
+                updateGeSlotStatus();
+            }
             java.util.Set<Integer> starterItems = StarterItemCatalog.forMode(config.capitalMode());
             MarketScanner scanner = new MarketScanner(
                     priceClient,
                     MAX_QUOTE_AGE_SECONDS,
                     MINIMUM_VOLUME_5M,
                     MINIMUM_RETURN_PERCENT,
-                    status -> scanStatus = status);
+                    status -> {
+                        if (!executionInProgress.get()) scanStatus = status;
+                    });
             List<Opportunity> found = scanner.scan(scanBudget, starterItems);
             opportunities = found;
             lastScanEpochMillis = System.currentTimeMillis();
@@ -201,8 +213,10 @@ public class SmartFlipperPlugin extends Plugin {
                     log.warn("Could not save Smart Flipper scan history: {}", historyFailure.getMessage());
                 }
             }
-            if (!found.isEmpty()) scanStatus = found.size() + " candidate items";
-            maybeExecute(found);
+            if (!executionInProgress.get()) {
+                if (!found.isEmpty()) scanStatus = found.size() + " candidate items";
+                maybeExecute(found);
+            }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             opportunities = List.of();
