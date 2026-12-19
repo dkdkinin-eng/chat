@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 final class SmartFlipperScript extends StateMachineScript<SmartFlipperScript.State> {
     private static final long LOOP_DELAY_MILLIS = 600L;
-    private final SmartFlipperPlugin plugin;
+    private SmartFlipperPlugin plugin;
 
     enum State {
         WAITING_FOR_LOGIN,
@@ -33,8 +33,11 @@ final class SmartFlipperScript extends StateMachineScript<SmartFlipperScript.Sta
         ERROR
     }
 
-    SmartFlipperScript(SmartFlipperPlugin plugin) {
+    void attach(SmartFlipperPlugin plugin) {
         if (plugin == null) throw new IllegalArgumentException("plugin is required");
+        if (this.plugin != null && this.plugin != plugin) {
+            throw new IllegalStateException("SmartFlipperScript is already attached to another plugin instance");
+        }
         this.plugin = plugin;
     }
 
