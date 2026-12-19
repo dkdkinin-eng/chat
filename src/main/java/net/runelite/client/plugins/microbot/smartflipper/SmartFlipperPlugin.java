@@ -712,10 +712,14 @@ public class SmartFlipperPlugin extends Plugin {
                 pauseExecution("Sell maintenance coordinator is unavailable.");
                 return;
             }
-            List<Opportunity> buyCandidates = opportunities.stream()
-                    .filter(candidate -> pendingSellBook == null
-                            || !pendingSellBook.containsItem(candidate.itemId()))
-                    .collect(java.util.stream.Collectors.toList());
+            List<Opportunity> buyCandidates = null;
+            long marketScanAge = System.currentTimeMillis() - lastMarketScanEpochMillis;
+            if (lastMarketScanEpochMillis > 0 && marketScanAge <= 60_000L) {
+                buyCandidates = opportunities.stream()
+                        .filter(candidate -> pendingSellBook == null
+                                || !pendingSellBook.containsItem(candidate.itemId()))
+                        .collect(java.util.stream.Collectors.toList());
+            }
             FlipExecutionCoordinator.SellMaintenanceResult result =
                     coordinator.maintainPendingSell(position, MINIMUM_NET_PROFIT_PER_ITEM, buyCandidates);
             switch (result.getStatus()) {
