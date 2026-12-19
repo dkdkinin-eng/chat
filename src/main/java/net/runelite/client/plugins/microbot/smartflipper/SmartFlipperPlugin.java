@@ -1392,7 +1392,8 @@ public class SmartFlipperPlugin extends Plugin {
                     }
                 }
             }
-            if (result.getStatus() == FlipExecutionCoordinator.Status.NO_FILL) {
+            if (result.getStatus() == FlipExecutionCoordinator.Status.NO_FILL
+                    && workerGeneration == sessionGeneration) {
                 long cooldownUntil = System.currentTimeMillis() + NO_FILL_ITEM_COOLDOWN_MILLIS;
                 noFillCooldownUntil.put(selectedPlan.opportunity().itemId(), cooldownUntil);
                 log.info("Smart Flipper exhausted two buy attempts for {}; cooling this item down for 15 minutes",
