@@ -271,6 +271,16 @@ final class FlipExecutionCoordinator {
         }
         long actualBuyCostPerItem = buyAccounting.averageUnitCostRoundedUp();
 
+        int freeSlotsAfterBuy = countAvailableGeSlots();
+        if (buyCollection.getGpBalanceAfter() > 0 && freeSlotsAfterBuy <= 1) {
+            PendingSellPosition held = new PendingSellPosition(-1, initial.itemId(),
+                    initial.itemName(), buyCollection.getFilledQuantity(),
+                    buyCollection.getFilledQuantity(), buyCollection.getTransactedGp(),
+                    actualBuyCostPerItem, 0, System.currentTimeMillis(), 0, 0);
+            return ExecutionResult.pending(held,
+                    "One GE slot is being kept free for the next buy; this item is safely held for a sell slot.");
+        }
+
         Opportunity freshSellQuote = freshSellOpportunity(initial.itemName(), initial.itemId());
         if (freshSellQuote == null) {
             PendingSellPosition held = new PendingSellPosition(-1, initial.itemId(),
@@ -392,6 +402,24 @@ final class FlipExecutionCoordinator {
         long remaining = position.remainingQuantity() - filledSinceLastCheck;
         long deployableGpAfterCollection = hasFundableBuyCandidate(
                 availableGp, currentBuyCandidates, minimumNetProfitPerItem) ? availableGp : 0L;
+        int freeSlotsAfterCollection = countAvailableGeSlots();
+        if (freeSlotsAfterCollection < 0) {
+            return SellMaintenanceResult.waiting("Waiting for a fresh GE slot snapshot.");
+        }
+        if (deployableGpAfterCollection > 0 && freeSlotsAfterCollection <= 1) {
+            if (position.slot() < 0) {
+                return SellMaintenanceResult.waiting("Keeping the last GE slot free for a new buy; sell inventory remains held.");
+            }
+            PendingSellPosition held = position.reoffer(-1, 0, System.currentTimeMillis(),
+                    filledSinceLastCheck, netGpSinceLastCheck);
+            return SellMaintenanceResult.updated(held,
+                    "Keeping one GE slot free for buying; remaining sell inventory is held safely.");
+        }
+        if (freeSlotsAfterCollection <= 0) {
+            PendingSellPosition held = position.reoffer(-1, 0, System.currentTimeMillis(),
+                    filledSinceLastCheck, netGpSinceLastCheck);
+            return SellMaintenanceResult.updated(held, "No sell slot is available; inventory held safely.");
+        }
         if (remaining == 0) return SellMaintenanceResult.completed("Sell fully collected; position closed.");
         Opportunity quote = freshSellOpportunity(position.itemName(), position.itemId());
         if (quote == null) {
@@ -449,6 +477,14 @@ final class FlipExecutionCoordinator {
         if (updated == null) return SellMaintenanceResult.completed("Sell position fully reconciled.");
         return SellMaintenanceResult.updated(updated,
                 "Sell repriced to " + nextPrice + " GP; remaining items are resting in the GE.");
+    }
+
+    private int countAvailableGeSlots() {
+        Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = gateway.snapshot();
+        if (!snapshot.isPresent()) return -1;
+        return (int) snapshot.get().stream()
+                .filter(slot -> !slot.isOccupied() && slot.isAvailable())
+                .count();
     }
 
     private boolean hasFundableBuyCandidate(long availableGp,
