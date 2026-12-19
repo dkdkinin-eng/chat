@@ -647,7 +647,9 @@ public class SmartFlipperPlugin extends Plugin {
             return true;
         }
         long now = System.currentTimeMillis();
-        for (PendingSellPosition position : book.snapshot()) {
+        List<PendingSellPosition> positions = new java.util.ArrayList<>(book.snapshot());
+        positions.sort(java.util.Comparator.comparingLong(PendingSellPosition::sellPlacedAtMillis));
+        for (PendingSellPosition position : positions) {
             Long retryAfter = pendingSellRetryAfterMillis.get(position.itemId());
             if (retryAfter != null && retryAfter > now) continue;
             if (retryAfter != null) pendingSellRetryAfterMillis.remove(position.itemId(), retryAfter);
