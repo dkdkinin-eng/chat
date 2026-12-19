@@ -162,6 +162,11 @@ public class SmartFlipperPlugin extends Plugin {
             if (!tradeActiveAtStart && !ensureGrandExchangeOpen()) {
                 return;
             }
+            // Refresh the slot view before bankroll checks, so occupied offers
+            // remain visible even when the player has zero free inventory GP.
+            if (!tradeActiveAtStart && !executionInProgress.get()) {
+                updateGeSlotStatus();
+            }
 
             Optional<Integer> inventoryGp = Microbot.getClientThread()
                     .runOnClientThreadOptional(() -> Rs2Inventory.itemQuantity(995));
@@ -188,12 +193,7 @@ public class SmartFlipperPlugin extends Plugin {
             }
             lastMarketScanEpochMillis = now;
 
-            // Never audit or reconcile GE slots while the execution worker
-            // may be changing them. Market-price discovery is read-only and
-            // can continue independently while an offer is waiting to fill.
-            if (!tradeActiveAtStart && !executionInProgress.get()) {
-                updateGeSlotStatus();
-            }
+            // During a live trade, the execution worker alone refreshes GE slots.
             java.util.Set<Integer> starterItems = StarterItemCatalog.forMode(config.capitalMode());
             MarketScanner scanner = new MarketScanner(
                     priceClient,
