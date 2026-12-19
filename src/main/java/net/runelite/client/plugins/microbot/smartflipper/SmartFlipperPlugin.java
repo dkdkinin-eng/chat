@@ -919,6 +919,7 @@ public class SmartFlipperPlugin extends Plugin {
         UiSnapshot ui = uiSnapshot.get();
         if (ui.bankOpen) {
             Rs2Bank.closeBank();
+            bankOpenedAtMillis = 0;
             scanStatus = "Closing bank before opening the Grand Exchange";
             return false;
         }
