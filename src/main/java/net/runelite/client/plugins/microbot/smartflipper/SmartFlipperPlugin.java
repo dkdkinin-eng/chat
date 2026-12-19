@@ -1508,6 +1508,7 @@ public class SmartFlipperPlugin extends Plugin {
     }
 
     String getScanStatus() {
+        Microbot.status = scanStatus;
         return scanStatus;
     }
 
