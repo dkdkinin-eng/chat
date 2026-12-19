@@ -18,23 +18,39 @@ import java.util.Optional;
  */
 final class GrandExchangeReadOnlyGateway {
     private static final int SLOT_COUNT = 8;
+    private volatile String lastSnapshotDiagnostic = "Not checked";
+
+    String getLastSnapshotDiagnostic() {
+        return lastSnapshotDiagnostic;
+    }
 
     Optional<List<SlotSnapshot>> snapshot() {
         if (Microbot.getClientThread() == null) {
+            lastSnapshotDiagnostic = "Client thread unavailable";
             return Optional.empty();
         }
-        return Microbot.getClientThread().runOnClientThreadOptional(this::readOnClientThread);
+        Optional<List<SlotSnapshot>> result = Microbot.getClientThread().runOnClientThreadOptional(this::readOnClientThread);
+        if (!result.isPresent() && "Not checked".equals(lastSnapshotDiagnostic)) {
+            lastSnapshotDiagnostic = "Client-thread snapshot returned no value";
+        }
+        return result;
     }
 
     private List<SlotSnapshot> readOnClientThread() {
-        if (Microbot.getClient() == null
-                || Microbot.getClient().getGameState() != GameState.LOGGED_IN) {
+        if (Microbot.getClient() == null) {
+            lastSnapshotDiagnostic = "Client unavailable";
+            return null;
+        }
+        if (Microbot.getClient().getGameState() != GameState.LOGGED_IN) {
+            lastSnapshotDiagnostic = "Game state: " + Microbot.getClient().getGameState();
             return null;
         }
 
         GrandExchangeOffer[] offers = Microbot.getClient().getGrandExchangeOffers();
         if (offers == null || offers.length < SLOT_COUNT) {
             // Fail closed rather than treating an incomplete view as empty slots.
+            lastSnapshotDiagnostic = offers == null ? "GE offer array is null"
+                    : "GE offer array has " + offers.length + "/8 slots";
             return null;
         }
 
@@ -48,19 +64,27 @@ final class GrandExchangeReadOnlyGateway {
 
             GrandExchangeOfferState state = offer.getState();
             int itemId = offer.getItemId();
+            // Match Microbot's own isSlotAvailable() semantics: EMPTY state is
+            // authoritative. The client can retain a stale item ID in an empty slot.
             if (state == GrandExchangeOfferState.EMPTY) {
-                if (itemId != 0) return null;
                 result.add(SlotSnapshot.empty(slot));
                 continue;
+            }
+            if (state == null) {
+                lastSnapshotDiagnostic = "Slot " + slot + " has null state (item " + itemId + ")";
+                return null;
             }
             int filled = offer.getQuantitySold();
             int total = offer.getTotalQuantity();
             long price = offer.getPrice();
             long spent = offer.getSpent();
 
-            if (state == null || itemId <= 0 || total <= 0 || filled < 0
+            if (itemId <= 0 || total <= 0 || filled < 0
                     || filled > total || price <= 0 || spent < 0) {
-                // A contradictory slot invalidates the entire snapshot.
+                // A contradictory active slot invalidates the entire snapshot.
+                lastSnapshotDiagnostic = "Slot " + slot + " invalid: state=" + state
+                        + ", item=" + itemId + ", filled=" + filled + "/" + total
+                        + ", price=" + price + ", spent=" + spent;
                 return null;
             }
 
@@ -74,12 +98,20 @@ final class GrandExchangeReadOnlyGateway {
                 selling = false;
             } else {
                 // Unknown active states must never be guessed.
+                lastSnapshotDiagnostic = "Slot " + slot + " has unsupported state " + stateName;
                 return null;
             }
 
             result.add(new SlotSnapshot(slot, true, itemId, stateName, selling,
                     filled, total, price, spent));
         }
+        StringBuilder summary = new StringBuilder("8 slots: ");
+        for (SlotSnapshot slot : result) {
+            if (summary.length() > 8) summary.append(' ');
+            summary.append(slot.slot).append(':');
+            summary.append(slot.occupied ? slot.state + "#" + slot.itemId : "EMPTY");
+        }
+        lastSnapshotDiagnostic = summary.toString();
         return Collections.unmodifiableList(result);
     }
 
