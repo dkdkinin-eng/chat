@@ -626,6 +626,102 @@ public class SmartFlipperPlugin extends Plugin {
         return Integer.MAX_VALUE;
     }
 
+    private boolean maybeSchedulePendingSellMaintenance() {
+        PendingSellBook book = pendingSellBook;
+        GrandExchangeReadOnlyGateway gateway = geGateway;
+        if (book == null || book.size() == 0 || executionPaused
+                || !geSnapshotValid || gateway == null) return false;
+        Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = gateway.snapshot();
+        if (!snapshot.isPresent()) return false;
+        long now = System.currentTimeMillis();
+        for (PendingSellPosition position : book.snapshot()) {
+            boolean due;
+            if (position.slot() >= 0) {
+                if (position.slot() >= snapshot.get().size()) {
+                    pauseExecution("Saved sell references an invalid GE slot.");
+                    return true;
+                }
+                GrandExchangeReadOnlyGateway.SlotSnapshot offer = snapshot.get().get(position.slot());
+                if (!offer.isOccupied() || offer.getItemId() != position.itemId()
+                        || !offer.isSelling()
+                        || offer.getTotalQuantity() != position.remainingQuantity()
+                        || offer.getLimitPrice() != position.currentSellPrice()) {
+                    pauseExecution("Saved sell no longer matches GE slot " + (position.slot() + 1)
+                            + "; refusing to touch an uncertain offer.");
+                    return true;
+                }
+                boolean terminal = "SOLD".equals(offer.getState())
+                        || "CANCELLED_SELL".equals(offer.getState());
+                due = terminal || now - position.sellPlacedAtMillis() >= 30_000L;
+            } else {
+                due = now - position.sellPlacedAtMillis() >= 30_000L;
+            }
+            if (!due) continue;
+            if (!executionInProgress.compareAndSet(false, true)) return false;
+            try {
+                if (executionExecutor == null || executionExecutor.isShutdown()) {
+                    executionInProgress.set(false);
+                    scanStatus = "Sell maintenance executor is unavailable.";
+                    return false;
+                }
+                executionExecutor.submit(() -> maintainPendingSell(position));
+                scanStatus = "Checking resting sell: " + position.itemName();
+                return true;
+            } catch (RuntimeException rejected) {
+                executionInProgress.set(false);
+                pauseExecution("Could not queue pending sell maintenance: " + rejected.getMessage());
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void maintainPendingSell(PendingSellPosition position) {
+        try {
+            FlipExecutionCoordinator coordinator = executionCoordinator;
+            if (coordinator == null) {
+                pauseExecution("Sell maintenance coordinator is unavailable.");
+                return;
+            }
+            FlipExecutionCoordinator.SellMaintenanceResult result =
+                    coordinator.maintainPendingSell(position, MINIMUM_NET_PROFIT_PER_ITEM);
+            switch (result.getStatus()) {
+                case UPDATED:
+                    if (result.getPosition() == null
+                            || !pendingSellBook.replace(position.itemId(), result.getPosition())) {
+                        pauseExecution("Could not reconcile the updated pending sell position.");
+                        return;
+                    }
+                    pendingSellStore.save(pendingSellBook.snapshot());
+                    scanStatus = result.getMessage();
+                    break;
+                case COMPLETED:
+                    pendingSellBook.removeByItemId(position.itemId());
+                    pendingSellStore.save(pendingSellBook.snapshot());
+                    scanStatus = result.getMessage();
+                    break;
+                case NOT_DUE:
+                case WAITING:
+                    scanStatus = result.getMessage();
+                    break;
+                case RECOVERY_REQUIRED:
+                    pauseExecution(result.getMessage());
+                    break;
+                default:
+                    pauseExecution("Unknown pending sell maintenance result.");
+                    break;
+            }
+        } catch (IOException persistenceFailure) {
+            pauseExecution("Could not persist pending sell maintenance: " + persistenceFailure.getMessage());
+            log.error("Smart Flipper pending sell persistence failed", persistenceFailure);
+        } catch (RuntimeException failure) {
+            pauseExecution("Unexpected pending sell maintenance error: " + failure.getMessage());
+            log.error("Smart Flipper pending sell maintenance failed", failure);
+        } finally {
+            executionInProgress.set(false);
+        }
+    }
+
     private void maybeExecute(List<Opportunity> found) {
         FlipExecutionCoordinator coordinator = executionCoordinator;
         ExecutionHistoryWriter executionHistory = executionHistoryWriter;
