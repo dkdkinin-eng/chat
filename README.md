@@ -16,7 +16,7 @@ An automated Old School RuneScape Grand Exchange flipping plugin for Microbot.
 
 **Automated trading is active by default. There is no separate live-trading switch.** The plugin can place, cancel, and collect real GE offers once its safety checks pass. Use it only on an account and with GP you are prepared to risk, and monitor the first in-game run. Market prices are historical observations, not live order-book depth or guaranteed fills.
 
-The engine handles one buy transaction at a time. Once the buy is collected and its sell position is safely registered, the next buy can proceed while earlier sell offers remain resting. If an offer or inventory state cannot be proven, automation pauses rather than guessing.
+The engine handles one buy transaction at a time. Once the buy is collected and its sell position is safely registered, the next buy can proceed while earlier sell offers remain resting. Logout or a world hop invalidates active scan data, interrupts navigation and trade progression, and leaves recovery markers in place if an offer may have been affected. If an offer or inventory state cannot be proven, automation pauses rather than guessing.
 
 ## Workflow architecture
 
