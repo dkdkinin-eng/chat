@@ -586,7 +586,7 @@ public class SmartFlipperPlugin extends Plugin {
     }
 
     private boolean ensureWorkingBankroll() {
-        if (!Microbot.isLoggedIn()) {
+        if (!sessionReady) {
             loggedInSinceMillis = 0;
             bankrollCheckComplete = false;
             scanStatus = "Waiting for login";
@@ -975,7 +975,13 @@ public class SmartFlipperPlugin extends Plugin {
             return false;
         }
         lastOpenAttemptMillis = now;
-        if (Rs2Inventory.isItemSelected()) {
+        Optional<Boolean> itemSelected = Microbot.getClientThread()
+                .runOnClientThreadOptional(Rs2Inventory::isItemSelected);
+        if (!itemSelected.isPresent()) {
+            scanStatus = "Waiting for inventory selection state";
+            return false;
+        }
+        if (itemSelected.get()) {
             Microbot.getMouse().click();
             scanStatus = "Clearing selected item before opening GE";
             return false;
