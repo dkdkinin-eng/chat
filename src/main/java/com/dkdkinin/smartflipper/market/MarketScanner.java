@@ -39,7 +39,18 @@ public final class MarketScanner {
     }
 
     public List<Opportunity> scan() throws IOException, InterruptedException {
-        progress.accept("Fetching live prices and volume");
+        return scan(Long.MAX_VALUE);
+    }
+
+    /**
+     * Scans only items whose two quoted price sides fit the current per-item
+     * bankroll. This avoids spending time ranking items the account cannot buy.
+     */
+    public List<Opportunity> scan(long maximumUnitBudget) throws IOException, InterruptedException {
+        if (maximumUnitBudget <= 0) {
+            throw new IllegalArgumentException("maximumUnitBudget must be positive");
+        }
+        progress.accept("Fetching prices for items within " + maximumUnitBudget + " GP budget");
         // These endpoints are independent. Fetch them concurrently so one slow
         // response does not add its timeout after the other endpoint's timeout.
         CompletableFuture<Map<Integer, PriceSnapshot>> pricesFuture =
@@ -102,7 +113,7 @@ public final class MarketScanner {
             FiveMinuteSnapshot activity = fiveMinute.get(id);
             if (activity == null) continue;
             PriceSnapshot conservativePrice = activity.applyConservativeBounds(price);
-            if (conservativePrice == null) continue;
+            if (conservativePrice == null || !isWithinUnitBudget(conservativePrice, maximumUnitBudget)) continue;
             OpportunityCalculator.calculate(name, conservativePrice, item.get("limit").getAsLong(),
                     activity.balancedVolume(), maxQuoteAgeSeconds,
                     minimumVolume5m, minimumReturnPercent).ifPresent(results::add);
@@ -110,5 +121,11 @@ public final class MarketScanner {
         results.sort(Comparator.comparingLong(
                 Opportunity::estimatedNetProfitPerItem).reversed());
         return List.copyOf(results);
+    }
+
+    static boolean isWithinUnitBudget(PriceSnapshot price, long maximumUnitBudget) {
+        return price != null && maximumUnitBudget > 0
+                && price.hasUsablePrices()
+                && Math.max(price.lowPrice(), price.highPrice()) <= maximumUnitBudget;
     }
 }
