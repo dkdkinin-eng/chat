@@ -508,7 +508,10 @@ final class FlipExecutionCoordinator {
     private boolean hasFundableBuyCandidate(long availableGp,
                                               List<Opportunity> candidates,
                                               long minimumNetProfitPerItem) {
-        if (availableGp <= 0 || candidates == null || candidates.isEmpty()) return false;
+        if (availableGp <= 0) return false;
+        // A missing/stale market scan is unknown, not proof that capital is idle.
+        if (candidates == null) return true;
+        if (candidates.isEmpty()) return false;
         for (Opportunity candidate : candidates) {
             if (candidate != null && FlipPlanBuilder.build(
                     candidate, availableGp, minimumNetProfitPerItem).isPresent()) return true;
