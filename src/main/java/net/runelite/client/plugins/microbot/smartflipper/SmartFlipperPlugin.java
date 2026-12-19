@@ -11,6 +11,7 @@ import com.dkdkinin.smartflipper.market.MarketScanner;
 import com.dkdkinin.smartflipper.market.Opportunity;
 import com.dkdkinin.smartflipper.market.WikiPriceClient;
 import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.util.bank.enums.BankLocation;
 import net.runelite.client.plugins.microbot.util.grandexchange.Rs2GrandExchange;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 
@@ -48,6 +49,7 @@ public class SmartFlipperPlugin extends Plugin {
     private static final double MINIMUM_RETURN_PERCENT = 1.0;
     private static final int SCAN_INTERVAL_SECONDS = 60;
     private static final int MINIMUM_NET_PROFIT_PER_ITEM = 10;
+    private static final int GE_ARRIVAL_DISTANCE_TILES = 8;
 
     @Inject
     private SmartFlipperConfig config;
@@ -76,6 +78,7 @@ public class SmartFlipperPlugin extends Plugin {
     private volatile long lastMarketScanEpochMillis;
     private volatile long lastWalkAttemptMillis;
     private volatile long lastOpenAttemptMillis;
+    private volatile boolean reachedGrandExchange;
     private volatile boolean executionPaused;
     private volatile boolean geSnapshotValid;
     private volatile long foreignOfferCount;
@@ -131,7 +134,7 @@ public class SmartFlipperPlugin extends Plugin {
     }
 
     private void scanSafely() {
-        if (config == null || !true) {
+        if (config == null) {
             opportunities = List.of();
             scanStatus = "Scanner paused in settings";
             return;
@@ -158,7 +161,7 @@ public class SmartFlipperPlugin extends Plugin {
             List<Opportunity> found = scanner.scan();
             opportunities = found;
             lastScanEpochMillis = System.currentTimeMillis();
-            if (true && historyWriter != null) {
+            if (historyWriter != null) {
                 try {
                     historyWriter.record(found, lastScanEpochMillis);
                 } catch (IOException historyFailure) {
@@ -184,6 +187,7 @@ public class SmartFlipperPlugin extends Plugin {
      */
     private boolean ensureGrandExchangeOpen() {
         if (!Microbot.isLoggedIn()) {
+            reachedGrandExchange = false;
             scanStatus = "Waiting for login";
             return false;
         }
@@ -193,26 +197,46 @@ public class SmartFlipperPlugin extends Plugin {
             return false;
         }
 
-        boolean playerReady = Microbot.getClientThread()
-                .runOnClientThreadOptional(() -> Microbot.getClient().getLocalPlayer() != null)
-                .orElse(false);
-        if (!playerReady) {
-            scanStatus = "Waiting for player";
+        Optional<Integer> distanceToGe = Microbot.getClientThread()
+                .runOnClientThreadOptional(() -> {
+                    net.runelite.api.Player player = Microbot.getClient().getLocalPlayer();
+                    if (player == null) return null;
+                    return player.getWorldLocation()
+                            .distanceTo(BankLocation.GRAND_EXCHANGE.getWorldPoint());
+                });
+        if (!distanceToGe.isPresent()) {
+            scanStatus = "Waiting for player location";
             return false;
         }
 
+        long now = System.currentTimeMillis();
+        if (distanceToGe.get() > GE_ARRIVAL_DISTANCE_TILES) {
+            // Once the player has reached the GE, never pull them back after
+            // they intentionally walk away. Wait for them to return manually.
+            if (reachedGrandExchange) {
+                scanStatus = "Away from Grand Exchange; waiting for return";
+                return false;
+            }
+
+            if (now - lastWalkAttemptMillis >= 30_000) {
+                lastWalkAttemptMillis = now;
+                scanStatus = "Walking to Grand Exchange";
+                boolean routeStarted = Rs2GrandExchange.walkToGrandExchange();
+                log.info("Grand Exchange navigation requested: {}", routeStarted);
+            } else {
+                scanStatus = "Travelling to Grand Exchange";
+            }
+            return false;
+        }
+
+        reachedGrandExchange = true;
         if (Rs2GrandExchange.isOpen()) {
+            scanStatus = "Grand Exchange open";
             return true;
         }
 
-        long now = System.currentTimeMillis();
-        if (now - lastWalkAttemptMillis >= 30_000) {
-            lastWalkAttemptMillis = now;
-            scanStatus = "Walking to Grand Exchange";
-            boolean routeStarted = Rs2GrandExchange.walkToGrandExchange();
-            log.info("Grand Exchange navigation requested: {}", routeStarted);
-        }
-
+        // openExchange() interacts with the nearby clerk. Do not call it until
+        // the player is physically within the GE arrival radius.
         if (now - lastOpenAttemptMillis >= 5_000) {
             lastOpenAttemptMillis = now;
             scanStatus = "Opening Grand Exchange";
@@ -223,8 +247,8 @@ public class SmartFlipperPlugin extends Plugin {
             }
         }
 
-        scanStatus = "Heading to Grand Exchange";
-        return Rs2GrandExchange.isOpen();
+        scanStatus = "At Grand Exchange; waiting for overview";
+        return false;
     }
 
     private void updateGeSlotStatus() {
@@ -447,6 +471,7 @@ public class SmartFlipperPlugin extends Plugin {
         lastMarketScanEpochMillis = 0;
         lastWalkAttemptMillis = 0;
         lastOpenAttemptMillis = 0;
+        reachedGrandExchange = false;
         geSnapshotValid = false;
         foreignOfferCount = 0;
         mismatchedOfferCount = 0;
