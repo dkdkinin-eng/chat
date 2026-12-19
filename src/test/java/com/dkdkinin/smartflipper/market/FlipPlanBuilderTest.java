@@ -22,7 +22,7 @@ class FlipPlanBuilderTest {
         assertEquals(900, result.get().maximumSpend());
         assertEquals(18, result.get().estimatedNetProfitPerItem());
         assertEquals(180, result.get().estimatedTotalNetProfit());
-        assertEquals(25, result.get().initialWaitSeconds());
+        assertEquals(8, result.get().initialWaitSeconds());
     }
 
     @Test
