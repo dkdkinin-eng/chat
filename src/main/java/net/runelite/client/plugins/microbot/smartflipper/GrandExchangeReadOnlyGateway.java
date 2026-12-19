@@ -91,7 +91,7 @@ final class GrandExchangeReadOnlyGateway {
             // Match Microbot's own isSlotAvailable() semantics: EMPTY state is
             // authoritative. The client can retain a stale item ID in an empty slot.
             if (state == GrandExchangeOfferState.EMPTY) {
-                result.add(SlotSnapshot.empty(slot));
+                result.add(SlotSnapshot.empty(slot, nativeAvailable.contains(slot)));
                 continue;
             }
             if (state == null) {
