@@ -95,7 +95,7 @@ public final class MarketScanner {
         final Map<Integer, PriceSnapshot> prices;
         final Map<Integer, FiveMinuteSnapshot> fiveMinute;
         try {
-
+            CompletableFuture.allOf(pricesFuture, volumeFuture).get();
             prices = pricesFuture.join();
             fiveMinute = volumeFuture.join();
         } catch (InterruptedException interrupted) {
