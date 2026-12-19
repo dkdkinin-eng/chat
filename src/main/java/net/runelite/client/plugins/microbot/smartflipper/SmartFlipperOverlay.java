@@ -43,6 +43,10 @@ public class SmartFlipperOverlay extends OverlayPanel {
                 .right(config.capitalMode().toString())
                 .build());
         panelComponent.getChildren().add(LineComponent.builder()
+                .left("Inventory GP")
+                .right(String.format(Locale.ENGLISH, "%,d", plugin.getCurrentInventoryGp()))
+                .build());
+        panelComponent.getChildren().add(LineComponent.builder()
                 .left("GE slots")
                 .right(plugin.getGeSlotStatus())
                 .build());
