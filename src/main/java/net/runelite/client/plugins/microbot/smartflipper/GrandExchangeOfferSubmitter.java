@@ -43,33 +43,13 @@ final class GrandExchangeOfferSubmitter {
     }
 
     /**
-     * Selects the first slot that both Microbot and the ownership snapshot agree
-     * is available. This is the single slot-selection entry point for execution.
+     * The submitter owns slot selection and placement as one operation. The
+     * confirmed slot is returned to the coordinator after post-submit verification.
      */
-    synchronized int findAvailableSlot() {
-        synchronized (ownedOfferLedger) {
-            if (Microbot.getClient() == null || Microbot.getClientThread() == null
-                    || Microbot.getClient().isClientThread()
-                    || !Microbot.isLoggedIn() || !Rs2GrandExchange.isOpen()
-                    || Rs2GrandExchange.isOfferScreenOpen()) {
-                return -1;
-            }
-            Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = readOnlyGateway.snapshot();
-            if (!snapshot.isPresent()) return -1;
-            OfferOwnershipReconciler.Result ownership = ownershipReconciler.reconcile(
-                    ownedOfferLedger, toOwnershipObservations(snapshot.get()));
-            if (!ownership.validSnapshot() || ownership.slots().stream()
-                    .anyMatch(slot -> slot.status() == OfferOwnershipReconciler.Status.OWNED_MISMATCH)) {
-                return -1;
-            }
-            return selectAvailableSlot(snapshot.get(), -1);
-        }
-    }
-
-    synchronized PlacementResult placeBuy(String itemName, int itemId, int slot,
+    synchronized PlacementResult placeBuy(String itemName, int itemId,
                                            int quantity, int price) {
         synchronized (ownedOfferLedger) {
-            return place(itemName, itemId, OwnedOfferLedger.Side.BUY, slot, quantity, price);
+            return place(itemName, itemId, OwnedOfferLedger.Side.BUY, -1, quantity, price);
         }
     }
 
@@ -84,8 +64,7 @@ final class GrandExchangeOfferSubmitter {
                                   int requestedSlot, int quantity, int price) {
         if (itemName == null || itemName.trim().isEmpty() || itemId <= 0
                 || side == null || quantity <= 0 || price <= 0
-                || requestedSlot < -1 || requestedSlot > 7
-                || (side == OwnedOfferLedger.Side.BUY && requestedSlot < 0)) {
+                || requestedSlot < -1 || requestedSlot > 7) {
             return PlacementResult.failed("Invalid offer request.");
         }
         if (Microbot.getClient() == null || Microbot.getClientThread() == null
