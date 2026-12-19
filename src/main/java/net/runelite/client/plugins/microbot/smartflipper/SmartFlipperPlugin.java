@@ -478,8 +478,12 @@ public class SmartFlipperPlugin extends Plugin {
         return Microbot.getClientThread().runOnClientThreadOptional(() -> {
             net.runelite.api.Client client = Microbot.getClient();
             if (client == null) return null;
+            boolean bankOpen = Rs2Bank.isOpen();
+            long bankEpoch = bankOpen ? Rs2Bank.getBankLiveEpoch() : 0L;
+            int bankGp = bankOpen && bankEpoch > 0 ? Rs2Bank.count(995) : 0;
+            boolean withdrawAsItem = bankOpen && Rs2Bank.hasWithdrawAsItem();
             return new UiSnapshot(
-                    Rs2Bank.isOpen(),
+                    bankOpen, bankEpoch, bankGp, withdrawAsItem,
                     Rs2GrandExchange.isOpen(),
                     Rs2GrandExchange.isOfferScreenOpen(),
                     net.runelite.client.plugins.microbot.util.widget.Rs2Widget.isWidgetVisible(
@@ -490,14 +494,21 @@ public class SmartFlipperPlugin extends Plugin {
 
     private static final class UiSnapshot {
         private final boolean bankOpen;
+        private final long bankLiveEpoch;
+        private final int bankGp;
+        private final boolean withdrawAsItem;
         private final boolean geOpen;
         private final boolean geOfferScreen;
         private final boolean geSetupVisible;
         private final boolean bankPinVisible;
 
-        private UiSnapshot(boolean bankOpen, boolean geOpen, boolean geOfferScreen,
+        private UiSnapshot(boolean bankOpen, long bankLiveEpoch, int bankGp,
+                           boolean withdrawAsItem, boolean geOpen, boolean geOfferScreen,
                            boolean geSetupVisible, boolean bankPinVisible) {
             this.bankOpen = bankOpen;
+            this.bankLiveEpoch = bankLiveEpoch;
+            this.bankGp = bankGp;
+            this.withdrawAsItem = withdrawAsItem;
             this.geOpen = geOpen;
             this.geOfferScreen = geOfferScreen;
             this.geSetupVisible = geSetupVisible;
@@ -710,7 +721,7 @@ public class SmartFlipperPlugin extends Plugin {
             return false;
         }
 
-        if (Rs2Bank.getBankLiveEpoch() <= 0) {
+        if (ui.bankLiveEpoch <= 0) {
             // A missing bank-container snapshot must not trap a starter account
             // in a bank/GE loop when it already has usable inventory GP.
             if (!Rs2Bank.closeBank()) {
@@ -729,7 +740,7 @@ public class SmartFlipperPlugin extends Plugin {
             return false;
         }
 
-        int bankGp = Rs2Bank.count(995);
+        int bankGp = ui.bankGp;
         long amountNeeded = Math.max(0L, targetFloat - currentInventoryGp);
         int withdrawAmount = (int) Math.min((long) bankGp, Math.min(amountNeeded, Integer.MAX_VALUE));
         if (withdrawAmount <= 0) {
@@ -744,7 +755,7 @@ public class SmartFlipperPlugin extends Plugin {
                     : "No GP available in inventory or bank";
             return currentInventoryGp > 0;
         }
-        if (!Rs2Bank.hasWithdrawAsItem()) {
+        if (!ui.withdrawAsItem) {
             if (now - lastBankModeAttemptMillis < 2_500L) {
                 scanStatus = "Waiting for item withdrawal mode";
                 return false;
