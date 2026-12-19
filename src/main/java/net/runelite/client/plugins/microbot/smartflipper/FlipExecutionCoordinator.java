@@ -107,28 +107,25 @@ final class FlipExecutionCoordinator {
             return ExecutionResult.failed(Status.FAILED, "Fresh buy price is outside the available capital budget.");
         }
 
-        int buySlot = submitter.findAvailableSlot();
-        if (buySlot < 0) {
-            return ExecutionResult.failed(Status.FAILED, "No confirmed empty GE slot is available.");
-        }
-
-        OfferLifecycle lifecycle = new OfferLifecycle(initial.itemId(), buySlot, buyQuantity);
-        if (!lifecycle.startBuy(nextTimestamp(lifecycle))) {
-            return ExecutionResult.failed(Status.RECOVERY_REQUIRED, "Could not initialize buy lifecycle.");
-        }
-
         if (stopRequested.get()) {
             return ExecutionResult.failed(Status.FAILED, "Shutdown requested before buy submission.");
         }
         GrandExchangeOfferSubmitter.PlacementResult buyPlacement = submitter.placeBuy(
-                initial.itemName(), initial.itemId(), buySlot,
+                initial.itemName(), initial.itemId(),
                 Math.toIntExact(buyQuantity), Math.toIntExact(initial.estimatedBuyPrice()));
         if (!buyPlacement.isConfirmed()) {
-            if (buyPlacement.isActionAttempted()) {
-                lifecycle.requireRecovery();
-                return ExecutionResult.failed(Status.RECOVERY_REQUIRED, buyPlacement.getMessage());
-            }
-            return ExecutionResult.failed(Status.FAILED, buyPlacement.getMessage());
+            return ExecutionResult.failed(
+                    buyPlacement.isActionAttempted() ? Status.RECOVERY_REQUIRED : Status.FAILED,
+                    buyPlacement.getMessage());
+        }
+
+        // Slot selection, placement and verification are owned by the submitter.
+        // Start the lifecycle only after it returns the exact confirmed slot.
+        OfferLifecycle lifecycle = new OfferLifecycle(
+                initial.itemId(), buyPlacement.getSlot(), buyQuantity);
+        if (!lifecycle.startBuy(nextTimestamp(lifecycle))) {
+            return ExecutionResult.failed(Status.RECOVERY_REQUIRED,
+                    "Buy offer was placed, but its lifecycle could not be initialized.");
         }
 
         if (!waitForOfferFillOrTimeout(buyPlacement.getSlot(), initial.itemId(), false,
@@ -176,33 +173,28 @@ final class FlipExecutionCoordinator {
                             ? Math.min(plan.quantity(), Math.min(retryQuote.estimatedBuyLimit(),
                                     retryBudget / retryPrice))
                             : 0;
-                    int retrySlot = submitter.findAvailableSlot();
                     if (retryNetPerItem >= minimumNetProfitPerItem
                             && retryPrice <= Integer.MAX_VALUE
                             && retryQuote.estimatedSellPrice() <= Integer.MAX_VALUE
-                            && retryQuantity > 0 && retryQuantity <= Integer.MAX_VALUE
-                            && retrySlot >= 0) {
-                        OfferLifecycle retryLifecycle = new OfferLifecycle(
-                                retryQuote.itemId(), retrySlot, retryQuantity);
-                        if (!retryLifecycle.startBuy(nextTimestamp(retryLifecycle))) {
-                            return ExecutionResult.failed(Status.RECOVERY_REQUIRED,
-                                    "Could not initialize the bounded buy retry.");
-                        }
+                            && retryQuantity > 0 && retryQuantity <= Integer.MAX_VALUE) {
                         if (stopRequested.get()) {
                             return new ExecutionResult(Status.NO_FILL, 0, 0, 0, 0, 0,
                                     "Shutdown requested before the bounded buy retry.");
                         }
                         GrandExchangeOfferSubmitter.PlacementResult retryPlacement =
                                 submitter.placeBuy(retryQuote.itemName(), retryQuote.itemId(),
-                                        retrySlot, (int) retryQuantity, (int) retryPrice);
+                                        (int) retryQuantity, (int) retryPrice);
                         if (!retryPlacement.isConfirmed()) {
-                            if (retryPlacement.isActionAttempted()) {
-                                retryLifecycle.requireRecovery();
-                                return ExecutionResult.failed(Status.RECOVERY_REQUIRED,
-                                        retryPlacement.getMessage());
-                            }
-                            return new ExecutionResult(Status.NO_FILL, 0, 0, 0, 0, 0,
-                                    "Buy retry was rejected before clicking; no offer was placed.");
+                            return ExecutionResult.failed(
+                                    retryPlacement.isActionAttempted()
+                                            ? Status.RECOVERY_REQUIRED : Status.NO_FILL,
+                                    retryPlacement.getMessage());
+                        }
+                        OfferLifecycle retryLifecycle = new OfferLifecycle(
+                                retryQuote.itemId(), retryPlacement.getSlot(), retryQuantity);
+                        if (!retryLifecycle.startBuy(nextTimestamp(retryLifecycle))) {
+                            return ExecutionResult.failed(Status.RECOVERY_REQUIRED,
+                                    "Buy retry was placed, but its lifecycle could not be initialized.");
                         }
                         if (!waitForOfferFillOrTimeout(retryPlacement.getSlot(), retryQuote.itemId(),
                                 false, retryQuantity, OfferRetryPolicy.FINAL_WAIT_SECONDS)
