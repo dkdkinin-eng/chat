@@ -16,7 +16,6 @@ import java.util.function.Consumer;
 
 /** Fetches public market data and ranks candidate flips. */
 public final class MarketScanner {
-    private static final long MINIMUM_BALANCED_VOLUME_1H = 120L;
     private final WikiPriceClient client;
     private final long maxQuoteAgeSeconds, minimumVolume5m;
     private final double minimumReturnPercent;
@@ -93,34 +92,20 @@ public final class MarketScanner {
                         throw new CompletionException(failure);
                     }
                 });
-        CompletableFuture<Map<Integer, Long>> hourlyVolumeFuture =
-                CompletableFuture.supplyAsync(() -> {
-                    try {
-                        return client.fetchOneHourBalancedVolumes();
-                    } catch (IOException | InterruptedException failure) {
-                        if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
-                        throw new CompletionException(failure);
-                    }
-                });
-
         final Map<Integer, PriceSnapshot> prices;
         final Map<Integer, FiveMinuteSnapshot> fiveMinute;
-        final Map<Integer, Long> hourlyVolume;
         try {
-            CompletableFuture.allOf(pricesFuture, volumeFuture, hourlyVolumeFuture).get();
+
             prices = pricesFuture.join();
             fiveMinute = volumeFuture.join();
-            hourlyVolume = hourlyVolumeFuture.join();
         } catch (InterruptedException interrupted) {
             pricesFuture.cancel(true);
             volumeFuture.cancel(true);
-            hourlyVolumeFuture.cancel(true);
             Thread.currentThread().interrupt();
             throw interrupted;
         } catch (ExecutionException | CompletionException failure) {
             pricesFuture.cancel(true);
             volumeFuture.cancel(true);
-            hourlyVolumeFuture.cancel(true);
             Throwable cause = failure.getCause();
             if (cause instanceof CompletionException && cause.getCause() != null) {
                 cause = cause.getCause();
@@ -142,7 +127,6 @@ public final class MarketScanner {
         int shortlistedItems = 0;
         int pricedItems = 0;
         int activeItems = 0;
-        int sustainedItems = 0;
         int affordableItems = 0;
         for (JsonElement element : mapping) {
             JsonObject item = element.getAsJsonObject();
@@ -160,8 +144,6 @@ public final class MarketScanner {
             FiveMinuteSnapshot activity = fiveMinute.get(id);
             if (activity == null || activity.balancedVolume() < minimumVolume5m) continue;
             activeItems++;
-            if (hourlyVolume.getOrDefault(id, 0L) < MINIMUM_BALANCED_VOLUME_1H) continue;
-            sustainedItems++;
             PriceSnapshot conservativePrice = activity.applyConservativeBounds(price);
             if (conservativePrice == null || !isWithinUnitBudget(conservativePrice, maximumUnitBudget)) continue;
             affordableItems++;
@@ -174,7 +156,7 @@ public final class MarketScanner {
                         * Math.sqrt(Math.max(1L, item.volume5m()))).reversed());
         progress.accept("Scan: " + shortlistedItems + " shortlisted / " + eligibleItems
                 + " tradeable; " + pricedItems + " priced; " + activeItems
-                + " active; " + sustainedItems + " sustained; " + affordableItems + " affordable; "
+                + " active; " + affordableItems + " affordable; "
                 + results.size() + " profitable");
         return List.copyOf(results);
     }
