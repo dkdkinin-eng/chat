@@ -205,25 +205,29 @@ final class GrandExchangeOfferSubmitter {
 
     private int selectAvailableSlot(List<GrandExchangeReadOnlyGateway.SlotSnapshot> snapshot,
                                     int preferredSlot) {
-        Optional<Integer> nativeSlot = Microbot.getClientThread().runOnClientThreadOptional(() -> {
+        Optional<List<Integer>> nativeSlots = Microbot.getClientThread().runOnClientThreadOptional(() -> {
             GrandExchangeSlots[] available = Rs2GrandExchange.getAvailableSlots();
-            if (available == null || available.length == 0) return -1;
-            if (preferredSlot >= 0) {
+            List<Integer> slots = new ArrayList<>();
+            if (available != null) {
                 for (GrandExchangeSlots slot : available) {
-                    if (slot.ordinal() == preferredSlot) return preferredSlot;
+                    if (slot != null) slots.add(slot.ordinal());
                 }
-                return -1;
             }
-            return available[0].ordinal();
+            return slots;
         });
-        if (!nativeSlot.isPresent()) return -1;
-        int selected = nativeSlot.get();
-        if (selected < 0 || selected >= snapshot.size()
-                || snapshot.get(selected).isOccupied()
-                || ownedOfferLedger.get(selected).isPresent()) {
-            return -1;
+        if (!nativeSlots.isPresent()) return -1;
+
+        // Microbot's native list is the primary source, but inspect every
+        // reported free slot. A stale/disagreeing first entry must not hide
+        // another genuinely empty slot later in the list.
+        for (int selected : nativeSlots.get()) {
+            if (preferredSlot >= 0 && selected != preferredSlot) continue;
+            if (selected < 0 || selected >= snapshot.size()) continue;
+            if (snapshot.get(selected).isOccupied()) continue;
+            if (ownedOfferLedger.get(selected).isPresent()) continue;
+            return selected;
         }
-        return selected;
+        return -1;
     }
 
     private List<OfferOwnershipReconciler.SlotObservation> toOwnershipObservations(
