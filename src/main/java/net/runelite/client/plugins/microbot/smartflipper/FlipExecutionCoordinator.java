@@ -15,6 +15,8 @@ import com.dkdkinin.smartflipper.market.Opportunity;
 import com.dkdkinin.smartflipper.market.WikiPriceClient;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.ScriptPauseController;
+import net.runelite.client.plugins.microbot.util.Global;
+import net.runelite.client.plugins.microbot.util.input.InputArbiter;
 
 import java.io.IOException;
 import java.util.List;
@@ -506,11 +508,17 @@ final class FlipExecutionCoordinator {
 
     private Opportunity freshOpportunity(int itemId) {
         try {
-            boolean membersWorld = Microbot.getClient() != null
-                    && Microbot.getClient().getWorldType().contains(net.runelite.api.WorldType.MEMBERS);
+            if (Microbot.getClientThread() == null) return null;
+            Optional<Boolean> membersWorldSnapshot = Microbot.getClientThread()
+                    .runOnClientThreadOptional(() -> {
+                        net.runelite.api.Client client = Microbot.getClient();
+                        if (client == null || client.getWorldType() == null) return null;
+                        return client.getWorldType().contains(net.runelite.api.WorldType.MEMBERS);
+                    });
+            if (!membersWorldSnapshot.isPresent()) return null;
             List<Opportunity> fresh = new MarketScanner(priceClient,
                     maxQuoteAgeSeconds, minimumVolume5m, minimumReturnPercent)
-                    .scan(Long.MAX_VALUE, null, membersWorld);
+                    .scan(Long.MAX_VALUE, null, membersWorldSnapshot.get());
             return fresh.stream().filter(item -> item.itemId() == itemId).findFirst().orElse(null);
         } catch (IOException | InterruptedException failure) {
             if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
@@ -555,31 +563,42 @@ final class FlipExecutionCoordinator {
     private boolean waitForOfferFillOrTimeout(int slot, int itemId, boolean selling,
                                                long requestedQuantity, int maximumWaitSeconds) {
         if (slot < 0 || slot > 7 || itemId <= 0 || requestedQuantity <= 0) return false;
-        long deadline = System.nanoTime()
-                + TimeUnit.SECONDS.toNanos(Math.max(1, maximumWaitSeconds));
-        while (System.nanoTime() < deadline) {
-            if (!awaitResumeOrStop()) return false;
+        java.util.concurrent.atomic.AtomicBoolean sawMatchingSnapshot =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        java.util.concurrent.atomic.AtomicReference<String> outcome =
+                new java.util.concurrent.atomic.AtomicReference<>("WAITING");
+
+        boolean observed = Global.sleepUntil(() -> {
+            if (!awaitResumeOrStop()) {
+                outcome.set("STOPPED");
+                return true;
+            }
             Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = gateway.snapshot();
-            if (snapshot.isPresent()) {
-                GrandExchangeReadOnlyGateway.SlotSnapshot offer = snapshot.get().get(slot);
-                if (!offer.isOccupied() || offer.getItemId() != itemId
-                        || offer.isSelling() != selling
-                        || offer.getTotalQuantity() != requestedQuantity) {
-                    return false;
-                }
-                if (offer.getFilledQuantity() >= requestedQuantity
-                        || isTerminalOfferState(offer.getState())) {
-                    return true;
-                }
+            if (!snapshot.isPresent()) return false;
+            GrandExchangeReadOnlyGateway.SlotSnapshot offer = snapshot.get().get(slot);
+            if (!offer.isOccupied() || offer.getItemId() != itemId
+                    || offer.isSelling() != selling
+                    || offer.getTotalQuantity() != requestedQuantity) {
+                outcome.set("IDENTITY_CHANGED");
+                return true;
             }
-            try {
-                TimeUnit.MILLISECONDS.sleep(250);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                return false;
+            sawMatchingSnapshot.set(true);
+            if (offer.getFilledQuantity() >= requestedQuantity
+                    || isTerminalOfferState(offer.getState())) {
+                outcome.set("FILLED_OR_TERMINAL");
+                return true;
             }
-        }
-        return true;
+            return false;
+        }, (int) TimeUnit.SECONDS.toMillis(Math.max(1, maximumWaitSeconds)));
+
+        if ("FILLED_OR_TERMINAL".equals(outcome.get())) return true;
+        if ("IDENTITY_CHANGED".equals(outcome.get()) || "STOPPED".equals(outcome.get())) return false;
+        // A normal timeout is the intended point to cancel a still-matching offer.
+        // An early return caused by manual input, pause, or interruption is not.
+        return !observed && sawMatchingSnapshot.get()
+                && !InputArbiter.isHuman()
+                && !Thread.currentThread().isInterrupted()
+                && !stopRequested.get();
     }
 
     /**
