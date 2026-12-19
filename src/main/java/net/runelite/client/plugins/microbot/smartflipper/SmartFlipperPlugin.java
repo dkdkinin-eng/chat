@@ -90,6 +90,7 @@ public class SmartFlipperPlugin extends Plugin {
     private final AtomicBoolean marketScanInProgress = new AtomicBoolean(false);
     private volatile boolean marketScanCompleted = true;
     private volatile boolean sessionReady;
+    private volatile boolean sessionLossRecoveryRequired;
     private volatile long sessionGeneration;
     private volatile boolean bankrollReadyForWorkflow;
     private volatile boolean geReadyForWorkflow;
@@ -257,14 +258,8 @@ public class SmartFlipperPlugin extends Plugin {
     }
 
     private void updateSessionReadiness(boolean ready) {
-        if (sessionReady && !ready) sessionGeneration++;
-        sessionReady = ready;
-    }
-
-    @Subscribe
-    public void onGameStateChanged(GameStateChanged event) {
-        if (event.getGameState() != net.runelite.api.GameState.LOGGED_IN) {
-            updateSessionReadiness(false);
+        if (sessionReady && !ready) {
+            sessionGeneration++;
             if (executionInProgress.get()) {
                 Future<?> activeTrade = executionFuture;
                 if (activeTrade != null) {
@@ -275,7 +270,9 @@ public class SmartFlipperPlugin extends Plugin {
                         executionFuture = null;
                     }
                 }
-                pauseExecution("Game session ended during an active trade; inspect the GE and inventory before resuming.");
+                executionPaused = true;
+                sessionLossRecoveryRequired = true;
+                scanStatus = "Automation paused: game session ended during an active trade";
             }
             if (navigationExecutor != null) {
                 List<Runnable> cancelled = navigationExecutor.shutdownNow();
@@ -287,6 +284,20 @@ public class SmartFlipperPlugin extends Plugin {
                     navigationStatus = "Stopped after session change";
                 }
             }
+        }
+        sessionReady = ready;
+    }
+
+    private void persistSessionLossRecoveryIfNeeded() {
+        if (!sessionLossRecoveryRequired) return;
+        sessionLossRecoveryRequired = false;
+        pauseExecution("Game session ended during an active trade; inspect the GE and inventory before resuming.");
+    }
+
+    @Subscribe
+    public void onGameStateChanged(GameStateChanged event) {
+        if (event.getGameState() != net.runelite.api.GameState.LOGGED_IN) {
+            updateSessionReadiness(false);
         }
     }
 
@@ -1528,6 +1539,7 @@ public class SmartFlipperPlugin extends Plugin {
      * can safely resume; any fill means an inventory position needs review.
      */
     private boolean attemptAutomaticRecovery() {
+        persistSessionLossRecoveryIfNeeded();
         if (executionInProgress.get() || navigationInProgress.get()) {
             scanStatus = "Recovery waiting for the previous trade/navigation worker to stop";
             return false;
