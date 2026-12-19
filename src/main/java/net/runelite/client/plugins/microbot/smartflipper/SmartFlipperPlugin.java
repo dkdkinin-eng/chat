@@ -274,16 +274,7 @@ public class SmartFlipperPlugin extends Plugin {
                 sessionLossRecoveryRequired = true;
                 scanStatus = "Automation paused: game session ended during an active trade";
             }
-            if (navigationExecutor != null) {
-                List<Runnable> cancelled = navigationExecutor.shutdownNow();
-                navigationExecutor = null;
-                if (!cancelled.isEmpty()) {
-                    navigationInProgress.set(false);
-                    navigationWorkerGeneration = -1L;
-                    navigationTarget = "";
-                    navigationStatus = "Stopped after session change";
-                }
-            }
+            stopNavigationExecutor(sessionGeneration - 1L, "Stopped after session change");
         }
         sessionReady = ready;
     }
@@ -582,6 +573,21 @@ public class SmartFlipperPlugin extends Plugin {
                 thread.setDaemon(true);
                 return thread;
             });
+        }
+    }
+
+    private synchronized void stopNavigationExecutor(long generation, String status) {
+        if (navigationExecutor != null) {
+            List<Runnable> cancelled = navigationExecutor.shutdownNow();
+            navigationExecutor = null;
+            if (!cancelled.isEmpty() && navigationWorkerGeneration == generation) {
+                navigationInProgress.set(false);
+                navigationWorkerGeneration = -1L;
+            }
+        }
+        if (!navigationInProgress.get()) {
+            navigationTarget = "";
+            navigationStatus = status;
         }
     }
 
@@ -1736,16 +1742,7 @@ public class SmartFlipperPlugin extends Plugin {
             }
         }
 
-        if (navigationExecutor != null) {
-            List<Runnable> cancelled = navigationExecutor.shutdownNow();
-            navigationExecutor = null;
-            if (!cancelled.isEmpty() && navigationWorkerGeneration == shutdownGeneration) {
-                navigationInProgress.set(false);
-                navigationWorkerGeneration = -1L;
-                navigationTarget = "";
-                navigationStatus = "Stopped";
-            }
-        }
+        stopNavigationExecutor(shutdownGeneration, "Stopped");
 
         if (executionExecutor != null) {
             // shutdownNow is non-blocking. A queued task is cancelled before it
