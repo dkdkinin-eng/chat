@@ -197,7 +197,7 @@ public class SmartFlipperPlugin extends Plugin {
             return thread;
         });
         script = new SmartFlipperScript(this);
-        script.run();
+        script.run(config);
         if (executionPaused) {
             log.warn("Automated trading paused: recovery flag exists at {}", recoveryFlagPath);
         }
