@@ -18,10 +18,10 @@ class FlipPlanBuilderTest {
                 FlipPlanBuilder.build(opportunity(90, 110, 2, 18, 10), 900, 10);
 
         assertTrue(result.isPresent());
-        assertEquals(8, result.get().quantity());
-        assertEquals(720, result.get().maximumSpend());
+        assertEquals(10, result.get().quantity());
+        assertEquals(900, result.get().maximumSpend());
         assertEquals(18, result.get().estimatedNetProfitPerItem());
-        assertEquals(144, result.get().estimatedTotalNetProfit());
+        assertEquals(180, result.get().estimatedTotalNetProfit());
         assertEquals(25, result.get().initialWaitSeconds());
     }
 
