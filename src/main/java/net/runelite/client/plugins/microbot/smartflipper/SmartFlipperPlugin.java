@@ -1008,6 +1008,20 @@ public class SmartFlipperPlugin extends Plugin {
             geOverviewSinceMillis = 0;
             scanStatus = "Returning to Grand Exchange overview";
             Rs2GrandExchange.backToOverview();
+
+            // backToOverview() is a void helper and its internal wait can time
+            // out. Re-read the live interface instead of assuming the click worked.
+            Optional<UiSnapshot> afterBack = readUiSnapshot();
+            if (!afterBack.isPresent()) {
+                scanStatus = "GE overview return attempted; waiting for a fresh interface snapshot";
+            } else if (afterBack.get().geOfferScreen || afterBack.get().geSetupVisible) {
+                scanStatus = "GE is still on the offer setup screen; overview return not confirmed";
+            } else if (afterBack.get().geOpen) {
+                geOverviewSinceMillis = now;
+                scanStatus = "GE overview restored; confirming interface";
+            } else {
+                scanStatus = "Offer screen closed the GE interface; reopening the exchange";
+            }
             return false;
         }
         if (ui.geOpen) {
