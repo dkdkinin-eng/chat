@@ -100,7 +100,11 @@ final class GrandExchangeOwnedOfferController {
         long expectedItemDelta = expectedInventoryDelta(side, filledQuantity);
 
         // This is deliberately slot-specific; no collect-all helper is used.
-        Rs2GrandExchange.collectOffer(GrandExchangeSlots.values()[slot], false);
+        // Respect Microbot's return value before waiting for the client snapshot.
+        boolean collectionStarted = Rs2GrandExchange.collectOffer(GrandExchangeSlots.values()[slot], false);
+        if (!collectionStarted) {
+            return Result.failed("Microbot could not collect the exact owned slot; ownership remains tracked.");
+        }
 
         if (!waitForEmptySlot(slot)) {
             return Result.failed("The owned slot did not become empty; ownership remains tracked.");
