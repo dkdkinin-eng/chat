@@ -113,24 +113,38 @@ public final class MarketScanner {
         JsonArray mapping = client.fetchMapping();
         progress.accept("Evaluating market opportunities");
         List<Opportunity> results = new ArrayList<>();
+        int eligibleItems = 0;
+        int shortlistedItems = 0;
+        int pricedItems = 0;
+        int activeItems = 0;
+        int affordableItems = 0;
         for (JsonElement element : mapping) {
             JsonObject item = element.getAsJsonObject();
             if (!item.has("limit") || item.get("limit").isJsonNull()) continue;
+            eligibleItems++;
             int id = item.get("id").getAsInt();
             if (!isAllowedItem(id, allowedItemIds)) continue;
+            shortlistedItems++;
             PriceSnapshot price = prices.get(id);
             if (price == null) continue;
+            pricedItems++;
             String name = item.has("name") ? item.get("name").getAsString() : Integer.toString(id);
             FiveMinuteSnapshot activity = fiveMinute.get(id);
             if (activity == null) continue;
+            activeItems++;
             PriceSnapshot conservativePrice = activity.applyConservativeBounds(price);
             if (conservativePrice == null || !isWithinUnitBudget(conservativePrice, maximumUnitBudget)) continue;
+            affordableItems++;
             OpportunityCalculator.calculate(name, conservativePrice, item.get("limit").getAsLong(),
                     activity.balancedVolume(), maxQuoteAgeSeconds,
                     minimumVolume5m, minimumReturnPercent).ifPresent(results::add);
         }
         results.sort(Comparator.comparingLong(
                 Opportunity::estimatedNetProfitPerItem).reversed());
+        progress.accept("Scan: " + shortlistedItems + " shortlisted / " + eligibleItems
+                + " tradeable; " + pricedItems + " priced; " + activeItems
+                + " active; " + affordableItems + " affordable; "
+                + results.size() + " profitable");
         return List.copyOf(results);
     }
 
@@ -141,6 +155,7 @@ public final class MarketScanner {
     static boolean isWithinUnitBudget(PriceSnapshot price, long maximumUnitBudget) {
         return price != null && maximumUnitBudget > 0
                 && price.hasUsablePrices()
-                && Math.max(price.lowPrice(), price.highPrice()) <= maximumUnitBudget;
+                // lowPrice is the estimated buy side; the sell quote need not fit the bankroll.
+                && price.lowPrice() <= maximumUnitBudget;
     }
 }
