@@ -8,6 +8,9 @@ import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.ui.overlay.OverlayManager;
 import com.dkdkinin.smartflipper.market.FlipPlanBuilder;
 import com.dkdkinin.smartflipper.market.MarketScanner;
+import com.dkdkinin.smartflipper.market.PendingSellBook;
+import com.dkdkinin.smartflipper.market.PendingSellPosition;
+import com.dkdkinin.smartflipper.market.PendingSellStore;
 import com.dkdkinin.smartflipper.market.Opportunity;
 import com.dkdkinin.smartflipper.market.WikiPriceClient;
 import net.runelite.client.plugins.microbot.Microbot;
@@ -85,6 +88,8 @@ public class SmartFlipperPlugin extends Plugin {
     private FlipExecutionCoordinator executionCoordinator;
     private com.dkdkinin.smartflipper.market.OwnedOfferLedger ownedOfferLedger;
     private com.dkdkinin.smartflipper.market.OfferOwnershipReconciler ownershipReconciler;
+    private PendingSellBook pendingSellBook;
+    private PendingSellStore pendingSellStore;
     private volatile String geSlotStatus = "Not checked";
     private volatile long currentInventoryGp;
     private ScheduledFuture<?> scanTask;
@@ -130,6 +135,29 @@ public class SmartFlipperPlugin extends Plugin {
         executionHistoryWriter = new ExecutionHistoryWriter(historyDirectory, 30);
         geGateway = new GrandExchangeReadOnlyGateway();
         ownedOfferLedger = new com.dkdkinin.smartflipper.market.OwnedOfferLedger();
+        pendingSellBook = new PendingSellBook();
+        pendingSellStore = new PendingSellStore(historyDirectory.resolve("pending-sells.json"));
+        try {
+            List<PendingSellPosition> restored = pendingSellStore.load();
+            pendingSellBook.replaceAll(restored);
+            for (PendingSellPosition position : restored) {
+                if (position.slot() >= 0) {
+                    if (position.remainingQuantity() > Integer.MAX_VALUE
+                            || position.currentSellPrice() > Integer.MAX_VALUE
+                            || !ownedOfferLedger.register(new com.dkdkinin.smartflipper.market.OwnedOfferLedger.OwnedOffer(
+                                    position.slot(), position.itemId(),
+                                    com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side.SELL,
+                                    Math.toIntExact(position.remainingQuantity()),
+                                    Math.toIntExact(position.currentSellPrice()),
+                                    position.sellPlacedAtMillis()))) {
+                        throw new IOException("Could not restore ownership for pending sell " + position.itemName());
+                    }
+                }
+            }
+        } catch (IOException | RuntimeException restoreFailure) {
+            pauseExecution("Pending sell recovery data is invalid: " + restoreFailure.getMessage());
+            log.error("Smart Flipper could not restore pending sell positions", restoreFailure);
+        }
         ownershipReconciler = new com.dkdkinin.smartflipper.market.OfferOwnershipReconciler();
         offerSubmitter = new GrandExchangeOfferSubmitter(geGateway, ownedOfferLedger);
         offerController = new GrandExchangeOwnedOfferController(geGateway, ownedOfferLedger);
@@ -240,6 +268,9 @@ public class SmartFlipperPlugin extends Plugin {
                 } catch (IOException historyFailure) {
                     log.warn("Could not save Smart Flipper scan history: {}", historyFailure.getMessage());
                 }
+            }
+            if (!executionInProgress.get() && maybeSchedulePendingSellMaintenance()) {
+                return;
             }
             if (!executionInProgress.get()) {
                 if (!found.isEmpty()) scanStatus = found.size() + " candidate items";
@@ -603,7 +634,7 @@ public class SmartFlipperPlugin extends Plugin {
             return;
         }
         if (executionPaused) {
-            scanStatus = "Live trading paused: manual recovery required. See recovery-required.flag.";
+            scanStatus = "Automation paused: manual recovery required. See recovery-required.flag.";
             return;
         }
         if (!Microbot.isLoggedIn()) {
@@ -618,11 +649,11 @@ public class SmartFlipperPlugin extends Plugin {
             return;
         }
         if (!Rs2GrandExchange.isOpen() || Rs2GrandExchange.isOfferScreenOpen()) {
-            scanStatus = "Live trading waiting for the GE overview to be open.";
+            scanStatus = "Waiting for the GE overview to be open.";
             return;
         }
         if (Microbot.getClientThread() == null) {
-            scanStatus = "Live trading unavailable: client thread is not ready.";
+            scanStatus = "Client thread is not ready.";
             return;
         }
 
@@ -637,6 +668,9 @@ public class SmartFlipperPlugin extends Plugin {
         int coolingDownItems = 0;
         long now = System.currentTimeMillis();
         for (Opportunity opportunity : found) {
+            if (pendingSellBook != null && pendingSellBook.containsItem(opportunity.itemId())) {
+                continue;
+            }
             Long cooldownUntil = noFillCooldownUntil.get(opportunity.itemId());
             if (cooldownUntil != null) {
                 if (cooldownUntil > now) {
@@ -694,7 +728,7 @@ public class SmartFlipperPlugin extends Plugin {
         ExecutionHistoryWriter executionHistory = executionHistoryWriter;
         try {
             if (inProgressFlagPath == null) {
-                scanStatus = "Live trading unavailable: execution marker path is missing.";
+                scanStatus = "Execution marker path is missing.";
                 return;
             }
             Path markerParent = inProgressFlagPath.getParent();
@@ -712,6 +746,22 @@ public class SmartFlipperPlugin extends Plugin {
             FlipExecutionCoordinator.ExecutionResult result = coordinator.executeOne(
                     selectedPlan, MINIMUM_NET_PROFIT_PER_ITEM);
             scanStatus = "Automated trade " + result.getStatus() + ": " + result.getMessage();
+            if (result.getStatus() == FlipExecutionCoordinator.Status.SELL_PENDING) {
+                PendingSellPosition pending = result.getPendingSellPosition();
+                if (pending == null || pendingSellBook == null || pendingSellStore == null
+                        || !pendingSellBook.add(pending)) {
+                    pauseExecution("A completed buy could not be registered as a unique pending sell.");
+                } else {
+                    try {
+                        // Persist the sell position before clearing the in-progress
+                        // marker. A crash can therefore never orphan a known offer.
+                        pendingSellStore.save(pendingSellBook.snapshot());
+                    } catch (IOException persistenceFailure) {
+                        pauseExecution("Could not persist the pending sell position: "
+                                + persistenceFailure.getMessage());
+                    }
+                }
+            }
             if (result.getStatus() == FlipExecutionCoordinator.Status.NO_FILL) {
                 long cooldownUntil = System.currentTimeMillis() + NO_FILL_ITEM_COOLDOWN_MILLIS;
                 noFillCooldownUntil.put(selectedPlan.opportunity().itemId(), cooldownUntil);
@@ -748,7 +798,7 @@ public class SmartFlipperPlugin extends Plugin {
             log.error("Smart Flipper could not persist its in-progress marker", markerFailure);
         } catch (RuntimeException failure) {
             pauseExecution("Unexpected execution error: " + failure.getMessage());
-            log.error("Smart Flipper stopped live trading after an unexpected error", failure);
+            log.error("Smart Flipper stopped automated execution after an unexpected error", failure);
         } finally {
             executionInProgress.set(false);
         }
@@ -773,6 +823,10 @@ public class SmartFlipperPlugin extends Plugin {
      * can safely resume; any fill means an inventory position needs review.
      */
     private boolean attemptAutomaticRecovery() {
+        if (pendingSellBook != null && pendingSellBook.size() > 0) {
+            scanStatus = "Recovery paused: saved sell positions must be reconciled before any offer is touched.";
+            return false;
+        }
         com.dkdkinin.smartflipper.market.OwnedOfferLedger ledger = ownedOfferLedger;
         GrandExchangeOwnedOfferController controller = offerController;
         if (ledger == null || controller == null || ledger.size() == 0) {
@@ -846,7 +900,7 @@ public class SmartFlipperPlugin extends Plugin {
 
     private void pauseExecution(String reason) {
         executionPaused = true;
-        scanStatus = "Live trading paused for manual recovery: " + reason;
+        scanStatus = "Automation paused for manual recovery: " + reason;
         if (recoveryFlagPath != null) {
             try {
                 Path parent = recoveryFlagPath.getParent();
