@@ -11,6 +11,9 @@ import java.util.Set;
 final class StarterItemCatalog {
     private static final Set<Integer> LOW_GP = immutableSet(
             314,   // Feathers
+            8778, 960, // Oak planks and planks: high-throughput construction materials
+            453, 1517, 1519, // Coal, maple and willow logs
+            1777, 1761, // Bowstring and soft clay
             7936,  // Pure essence
             3008, 3010, // Energy potion (4) and (3), both actively traded F2P items
             882,   // Bronze arrows
