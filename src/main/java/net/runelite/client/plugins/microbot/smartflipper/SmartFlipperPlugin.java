@@ -211,8 +211,12 @@ public class SmartFlipperPlugin extends Plugin {
                 return;
             }
             if (!tradeActiveAtStart) {
-                if (!ensureWorkingBankroll() || !ensureGrandExchangeOpen()) return;
+                boolean hasPendingSells = pendingSellBook != null && pendingSellBook.size() > 0;
+                if ((!ensureWorkingBankroll() && !hasPendingSells)
+                        || !ensureGrandExchangeOpen()) return;
                 updateGeSlotStatus();
+                // Sell maintenance must still run when every GP coin is deployed.
+                if (maybeSchedulePendingSellMaintenance()) return;
             }
 
             // During an active trade the scanner is deliberately market-data-only:
@@ -232,7 +236,9 @@ public class SmartFlipperPlugin extends Plugin {
                 scanBudget = Math.min(scanBudget, currentInventoryGp);
                 if (currentInventoryGp <= 0) {
                     opportunities = List.of();
-                    scanStatus = "No GP available after bankroll check";
+                    scanStatus = pendingSellBook != null && pendingSellBook.size() > 0
+                            ? "No free GP; monitoring resting sell offers"
+                            : "No GP available after bankroll check";
                     return;
                 }
             }
@@ -268,9 +274,6 @@ public class SmartFlipperPlugin extends Plugin {
                 } catch (IOException historyFailure) {
                     log.warn("Could not save Smart Flipper scan history: {}", historyFailure.getMessage());
                 }
-            }
-            if (!executionInProgress.get() && maybeSchedulePendingSellMaintenance()) {
-                return;
             }
             if (!executionInProgress.get()) {
                 if (!found.isEmpty()) scanStatus = found.size() + " candidate items";
