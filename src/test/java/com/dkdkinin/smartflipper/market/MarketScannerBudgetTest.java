@@ -3,8 +3,17 @@ package com.dkdkinin.smartflipper.market;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
+import java.util.Set;
 
 class MarketScannerBudgetTest {
+    @Test
+    void curatedWhitelistExcludesItemsOutsideSelectedCapitalMode() {
+        Set<Integer> lowGp = Set.of(314, 882, 556);
+        assertTrue(MarketScanner.isAllowedItem(314, lowGp));
+        assertFalse(MarketScanner.isAllowedItem(4151, lowGp));
+        assertTrue(MarketScanner.isAllowedItem(4151, null));
+    }
+
     @Test
     void includesItemsOnlyWhenBothQuotedSidesFitTheUnitBudget() {
         long now = 1_800_000_000L;
