@@ -384,7 +384,14 @@ public class SmartFlipperPlugin extends Plugin {
     private void maybeExecute(List<Opportunity> found) {
         FlipExecutionCoordinator coordinator = executionCoordinator;
         ExecutionHistoryWriter executionHistory = executionHistoryWriter;
-        if (!config.liveTradingEnabled() || coordinator == null) return;
+        if (!config.liveTradingEnabled()) {
+            scanStatus = "Live trading disabled in settings";
+            return;
+        }
+        if (coordinator == null) {
+            scanStatus = "Live trading unavailable: executor is not initialized";
+            return;
+        }
         if (executionPaused) {
             scanStatus = "Live trading paused: manual recovery required. See recovery-required.flag.";
             return;
