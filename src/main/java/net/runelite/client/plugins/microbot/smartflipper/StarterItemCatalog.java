@@ -11,6 +11,8 @@ import java.util.Set;
 final class StarterItemCatalog {
     private static final Set<Integer> LOW_GP = immutableSet(
             314,   // Feathers
+            7936,  // Pure essence
+            3008, 3010, // Energy potion (4) and (3), both actively traded F2P items
             882,   // Bronze arrows
             554, 555, 556, 557, 558, 559, // Elemental, mind and body runes
             560, 561, 562, 563, 564, 9075, // Death, nature, chaos, law, cosmic and astral runes
