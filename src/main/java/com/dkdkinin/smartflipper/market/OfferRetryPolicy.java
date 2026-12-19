@@ -10,8 +10,8 @@ import java.util.OptionalLong;
  * before applying a returned price.
  */
 public final class OfferRetryPolicy {
-    public static final int DEFAULT_INITIAL_WAIT_SECONDS = 7;
-    public static final int FINAL_WAIT_SECONDS = 5;
+    public static final int DEFAULT_INITIAL_WAIT_SECONDS = 8;
+    public static final int FINAL_WAIT_SECONDS = 4;
     public static final int MAX_REPRICE_ATTEMPTS = 1;
 
     private static final BigDecimal ONE_HUNDRED = BigDecimal.valueOf(100);
