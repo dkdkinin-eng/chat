@@ -107,7 +107,7 @@ final class FlipExecutionCoordinator {
             return ExecutionResult.failed(Status.FAILED, "Fresh buy price is outside the available capital budget.");
         }
 
-        int buySlot = firstEmptySlot();
+        int buySlot = submitter.findAvailableSlot();
         if (buySlot < 0) {
             return ExecutionResult.failed(Status.FAILED, "No confirmed empty GE slot is available.");
         }
@@ -176,7 +176,7 @@ final class FlipExecutionCoordinator {
                             ? Math.min(plan.quantity(), Math.min(retryQuote.estimatedBuyLimit(),
                                     retryBudget / retryPrice))
                             : 0;
-                    int retrySlot = firstEmptySlot();
+                    int retrySlot = submitter.findAvailableSlot();
                     if (retryNetPerItem >= minimumNetProfitPerItem
                             && retryPrice <= Integer.MAX_VALUE
                             && retryQuote.estimatedSellPrice() <= Integer.MAX_VALUE
@@ -394,15 +394,6 @@ final class FlipExecutionCoordinator {
         if (sellPrice <= 0 || sellPrice > Integer.MAX_VALUE) return false;
         long tax = GrandExchangeTax.calculate(itemName, sellPrice);
         return sellPrice - tax - actualBuyCost >= minimumNetProfitPerItem;
-    }
-
-    private int firstEmptySlot() {
-        Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = gateway.snapshot();
-        if (!snapshot.isPresent()) return -1;
-        for (GrandExchangeReadOnlyGateway.SlotSnapshot slot : snapshot.get()) {
-            if (!slot.isOccupied()) return slot.getSlot();
-        }
-        return -1;
     }
 
     /**
