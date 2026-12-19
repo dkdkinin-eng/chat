@@ -5,9 +5,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class CapitalAwarePolicyTest {
     @Test
-    void tinyBankrollUsesLongerWaitAndOneSlot() {
+    void tinyBankrollUsesShortWaitAndOneSlot() {
         CapitalAwarePolicy.Plan plan = CapitalAwarePolicy.plan(900, 10, 100);
-        assertEquals(25, plan.offerWaitSeconds());
+        assertEquals(8, plan.offerWaitSeconds());
         assertEquals(1, plan.maxConcurrentOffers());
         assertEquals(100, plan.allocationPercent());
         assertEquals(90, plan.quantity());
@@ -27,7 +27,7 @@ class CapitalAwarePolicyTest {
     void cannotCommitMoreThanBudgetOrBuyLimit() {
         CapitalAwarePolicy.Plan plan = CapitalAwarePolicy.plan(5_000, 30, 50);
         assertEquals(2, plan.maxConcurrentOffers());
-        assertEquals(15, plan.offerWaitSeconds());
+        assertEquals(6, plan.offerWaitSeconds());
         assertEquals(50, plan.quantity());
         assertEquals(1_500, plan.maximumSpend());
     }
