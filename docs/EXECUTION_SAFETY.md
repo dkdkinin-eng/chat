@@ -14,7 +14,7 @@ Current integration:
 
 - `SmartFlipperScript` is a Guice-injected `StateMachineScript`. Its explicit states cover login, bankroll preparation, GE opening, slot audit, market scan, candidate processing, active-trade monitoring, and recovery.
 - State guards are read-only. Game actions and state changes happen in `onState` delegates.
-- The script deliberately runs while logged out so it can observe logout/world-hop transitions. It takes a fresh client-thread readiness snapshot every tick and performs no game action unless the logged-in player and world location are ready.
+- The script deliberately runs while logged out so it can observe login/world-hop states, but the Microbot base guard still runs before each state-machine tick. `GameStateChanged` and `GameTick` events update session readiness on the client thread; no workflow action is allowed until the logged-in player and world location are ready.
 - Market HTTP work is isolated on the market executor. It never reads widgets, inventory, player location, or GE slots.
 - Ordinary walking uses `Rs2Walker.walkStep` from the state loop. If that reports an unreachable route, a separate navigation worker uses Microbot's full route helper, which supports longer routes and transports. The state loop remains free to scan market data.
 - NPC discovery uses Microbot's singleton Queryable cache. RuneLite player, world, GE offer, and widget reads are performed on the client thread.
