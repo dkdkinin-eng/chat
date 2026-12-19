@@ -4,6 +4,9 @@ import com.dkdkinin.smartflipper.market.OfferOwnershipReconciler;
 import com.dkdkinin.smartflipper.market.OfferPlacementVerifier;
 import com.dkdkinin.smartflipper.market.OwnedOfferLedger;
 import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.widgets.Widget;
+import net.runelite.client.plugins.microbot.util.widget.Rs2Widget;
 import net.runelite.client.plugins.microbot.util.grandexchange.GrandExchangeAction;
 import net.runelite.client.plugins.microbot.util.grandexchange.GrandExchangeRequest;
 import net.runelite.client.plugins.microbot.util.grandexchange.GrandExchangeSlots;
@@ -144,6 +147,21 @@ final class GrandExchangeOfferSubmitter {
         int targetSlot = selectAvailableSlot(before, requestedSlot);
         if (targetSlot < 0) {
             return PlacementResult.failed("No slot is simultaneously available in Microbot and the ownership snapshot.");
+        }
+
+        // Match Microbot's own BUY implementation: it opens a slot by fetching
+        // child 0 from that slot widget. Check it before invoking processOffer
+        // so a missing widget is a clean pre-action failure, not a false recovery.
+        if (side == OwnedOfferLedger.Side.BUY) {
+            Optional<Boolean> buyButtonAvailable = Microbot.getClientThread()
+                    .runOnClientThreadOptional(() -> {
+                        Widget slotWidget = Rs2Widget.getWidget(InterfaceID.GE_OFFERS, 7 + targetSlot);
+                        return slotWidget != null && slotWidget.getChild(0) != null;
+                    });
+            if (!buyButtonAvailable.orElse(false)) {
+                return PlacementResult.failed("Microbot's Buy button widget is missing for GE slot "
+                        + (targetSlot + 1) + "; no offer action was attempted.");
+            }
         }
 
         // Microbot's SELL path deliberately chooses the first available slot
