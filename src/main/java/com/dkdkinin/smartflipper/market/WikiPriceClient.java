@@ -71,6 +71,30 @@ public final class WikiPriceClient {
         return Map.copyOf(snapshots);
     }
 
+    /**
+     * Returns balanced one-hour trade volume (the lower of instant-buy and
+     * instant-sell volume) for sustained-liquidity filtering.
+     */
+    public Map<Integer, Long> fetchOneHourBalancedVolumes() throws IOException, InterruptedException {
+        JsonObject response = get("/1h");
+        long bucketTimestamp = number(response, "timestamp");
+        long now = System.currentTimeMillis() / 1000L;
+        long bucketAge = now - bucketTimestamp;
+        if (bucketTimestamp <= 0 || bucketAge < -60 || bucketAge > 7_200) {
+            return Map.of();
+        }
+        JsonObject data = response.getAsJsonObject("data");
+        Map<Integer, Long> volumes = new HashMap<>();
+        for (Map.Entry<String, JsonElement> entry : data.entrySet()) {
+            JsonObject item = entry.getValue().getAsJsonObject();
+            long highVolume = number(item, "highPriceVolume");
+            long lowVolume = number(item, "lowPriceVolume");
+            long balanced = Math.min(Math.max(0L, highVolume), Math.max(0L, lowVolume));
+            if (balanced > 0) volumes.put(Integer.parseInt(entry.getKey()), balanced);
+        }
+        return Map.copyOf(volumes);
+    }
+
     public synchronized JsonArray fetchMapping() throws IOException, InterruptedException {
         long now = System.currentTimeMillis();
         if (mappingCache != null && now - mappingCacheFetchedAtMillis < Duration.ofHours(1).toMillis()) {
