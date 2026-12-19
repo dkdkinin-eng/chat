@@ -372,8 +372,11 @@ final class FlipExecutionCoordinator {
 
     private Opportunity freshOpportunity(int itemId) {
         try {
+            boolean membersWorld = Microbot.getClient() != null
+                    && Microbot.getClient().getWorldType().contains(net.runelite.api.WorldType.MEMBERS);
             List<Opportunity> fresh = new MarketScanner(priceClient,
-                    maxQuoteAgeSeconds, minimumVolume5m, minimumReturnPercent).scan();
+                    maxQuoteAgeSeconds, minimumVolume5m, minimumReturnPercent)
+                    .scan(Long.MAX_VALUE, null, membersWorld);
             return fresh.stream().filter(item -> item.itemId() == itemId).findFirst().orElse(null);
         } catch (IOException | InterruptedException failure) {
             if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
