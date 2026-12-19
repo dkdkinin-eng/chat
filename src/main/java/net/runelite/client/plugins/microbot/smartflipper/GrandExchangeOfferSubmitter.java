@@ -49,7 +49,8 @@ final class GrandExchangeOfferSubmitter {
      */
     PlacementResult placeBuy(String itemName, int itemId,
                                            int quantity, int price) {
-        if (!ScriptPauseController.awaitResume()) return PlacementResult.failed("Paused before buy offer placement.");
+        if (Thread.currentThread().isInterrupted() || !ScriptPauseController.awaitResume()
+                || Thread.currentThread().isInterrupted()) return PlacementResult.failed("Paused or interrupted before buy offer placement.");
         synchronized (ownedOfferLedger) {
             return place(itemName, itemId, OwnedOfferLedger.Side.BUY, -1, quantity, price);
         }
@@ -57,7 +58,8 @@ final class GrandExchangeOfferSubmitter {
 
     PlacementResult placeSell(String itemName, int itemId,
                                             int quantity, int price) {
-        if (!ScriptPauseController.awaitResume()) return PlacementResult.failed("Paused before sell offer placement.");
+        if (Thread.currentThread().isInterrupted() || !ScriptPauseController.awaitResume()
+                || Thread.currentThread().isInterrupted()) return PlacementResult.failed("Paused or interrupted before sell offer placement.");
         synchronized (ownedOfferLedger) {
             return place(itemName, itemId, OwnedOfferLedger.Side.SELL, -1, quantity, price);
         }
