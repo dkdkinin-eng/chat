@@ -22,7 +22,7 @@ public final class PendingSellPosition {
                                long totalBuyCostGp, long actualBuyCostPerItem,
                                long currentSellPrice, long sellPlacedAtMillis,
                                long cumulativeSoldQuantity, long cumulativeNetProceedsGp) {
-        if (slot < 0 || slot > 7) throw new IllegalArgumentException("slot must be 0..7");
+        if (slot < -1 || slot > 7) throw new IllegalArgumentException("slot must be -1..7");
         if (itemId <= 0) throw new IllegalArgumentException("itemId must be positive");
         if (itemName == null || itemName.trim().isEmpty()) throw new IllegalArgumentException("itemName is required");
         long reconciledQuantity;
@@ -36,8 +36,10 @@ public final class PendingSellPosition {
             throw new IllegalArgumentException("remaining and sold quantities must reconcile to original buy");
         }
         if (totalBuyCostGp <= 0 || actualBuyCostPerItem <= 0
-                || currentSellPrice <= 0 || sellPlacedAtMillis <= 0
-                || cumulativeSoldQuantity < 0 || cumulativeNetProceedsGp < 0) {
+                || currentSellPrice < 0 || sellPlacedAtMillis < 0
+                || cumulativeSoldQuantity < 0 || cumulativeNetProceedsGp < 0
+                || ((slot == -1) != (currentSellPrice == 0 && sellPlacedAtMillis == 0))
+                || (slot >= 0 && (currentSellPrice == 0 || sellPlacedAtMillis == 0))) {
             throw new IllegalArgumentException("invalid sell accounting values");
         }
         this.slot = slot;
@@ -67,8 +69,10 @@ public final class PendingSellPosition {
 
     public PendingSellPosition reoffer(int newSlot, long newPrice, long placedAtMillis,
                                        long newlySoldQuantity, long newlyReceivedNetGp) {
-        if (newlySoldQuantity < 0 || newlySoldQuantity > remainingQuantity
-                || newlyReceivedNetGp < 0) {
+        if (newSlot < -1 || newSlot > 7 || newlySoldQuantity < 0
+                || newlySoldQuantity > remainingQuantity || newlyReceivedNetGp < 0
+                || (newSlot == -1 && (newPrice != 0 || placedAtMillis != 0))
+                || (newSlot >= 0 && (newPrice <= 0 || placedAtMillis <= 0))) {
             throw new IllegalArgumentException("collection does not reconcile with remaining quantity");
         }
         long nextSold = Math.addExact(cumulativeSoldQuantity, newlySoldQuantity);
