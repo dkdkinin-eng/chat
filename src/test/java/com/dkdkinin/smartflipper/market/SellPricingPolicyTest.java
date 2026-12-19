@@ -22,6 +22,14 @@ class SellPricingPolicyTest {
     }
 
     @Test
+    void onePercentStepCanPreserveProfitWhenTwoPercentCannot() {
+        assertTrue(SellPricingPolicy.nextPrice(
+                "Feather", 100, 97, 2.0d, 1, 50, 80).isEmpty());
+        assertEquals(99, SellPricingPolicy.nextPrice(
+                "Feather", 100, 97, 1.0d, 1, 50, 80).orElseThrow());
+    }
+
+    @Test
     void allowsAggressiveLossOnlyWhenNoGpRemains() {
         assertEquals(80, SellPricingPolicy.nextPrice(
                 "Feather", 100, 120, 2.0d, 1, 0, 80).orElseThrow());
