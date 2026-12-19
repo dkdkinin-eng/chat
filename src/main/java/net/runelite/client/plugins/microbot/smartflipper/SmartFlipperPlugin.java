@@ -744,9 +744,12 @@ public class SmartFlipperPlugin extends Plugin {
 
     List<String> getGeSlotLines() {
         GrandExchangeReadOnlyGateway gateway = geGateway;
-        if (gateway == null || gateway.getLastSnapshot().isEmpty()) {
-            return List.of("GE snapshot unavailable: "
-                    + (gateway == null ? "gateway not initialized" : gateway.getLastSnapshotDiagnostic()));
+        if (gateway == null) {
+            return List.of("GE gateway unavailable");
+        }
+        if (gateway.getLastSnapshot().isEmpty()) {
+            return List.of("SNAPSHOT UNAVAILABLE",
+                    compactSnapshotDiagnostic(gateway.getLastSnapshotDiagnostic()));
         }
         List<String> lines = new java.util.ArrayList<>(8);
         for (GrandExchangeReadOnlyGateway.SlotSnapshot slot : gateway.getLastSnapshot()) {
@@ -767,6 +770,21 @@ public class SmartFlipperPlugin extends Plugin {
             lines.set(0, lines.get(0) + " (last read " + (ageMillis / 1000) + "s ago)");
         }
         return List.copyOf(lines);
+    }
+
+    private static String compactSnapshotDiagnostic(String diagnostic) {
+        if (diagnostic == null || diagnostic.isBlank()) return "No diagnostic available";
+        if (diagnostic.startsWith("Game state:")) return diagnostic;
+        if (diagnostic.startsWith("GE offer array has")) return diagnostic;
+        if (diagnostic.startsWith("GE offer array is null")) return "GE offer array is null";
+        if (diagnostic.startsWith("Client GE snapshot threw")) {
+            return diagnostic.substring("Client GE snapshot threw ".length());
+        }
+        if (diagnostic.startsWith("Client-thread snapshot returned")) {
+            return "Client thread returned no snapshot";
+        }
+        if (diagnostic.startsWith("Slot ")) return diagnostic;
+        return diagnostic;
     }
 
     long getCurrentInventoryGp() {
