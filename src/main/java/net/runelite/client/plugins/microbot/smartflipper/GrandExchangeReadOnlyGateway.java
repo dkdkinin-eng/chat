@@ -29,8 +29,9 @@ final class GrandExchangeReadOnlyGateway {
             lastSnapshotDiagnostic = "Client thread unavailable";
             return Optional.empty();
         }
+        lastSnapshotDiagnostic = "Reading GE slots";
         Optional<List<SlotSnapshot>> result = Microbot.getClientThread().runOnClientThreadOptional(this::readOnClientThread);
-        if (!result.isPresent() && "Not checked".equals(lastSnapshotDiagnostic)) {
+        if (!result.isPresent() && "Reading GE slots".equals(lastSnapshotDiagnostic)) {
             lastSnapshotDiagnostic = "Client-thread snapshot returned no value";
         }
         return result;
