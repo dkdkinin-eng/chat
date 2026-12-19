@@ -32,7 +32,7 @@ If compiling against another client release, pass `-PmicrobotClientVersion=VERSI
 gradle clean test build
 ```
 
-The plugin JAR is created under `build/libs/SmartFlipper-0.1.0.jar`.
+The plugin JAR is created under `build/libs/SmartFlipper-0.1.1.jar`.
 
 ## Microbot settings
 
