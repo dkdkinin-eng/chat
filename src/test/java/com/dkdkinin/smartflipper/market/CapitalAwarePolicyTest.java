@@ -9,9 +9,18 @@ class CapitalAwarePolicyTest {
         CapitalAwarePolicy.Plan plan = CapitalAwarePolicy.plan(900, 10, 100);
         assertEquals(25, plan.offerWaitSeconds());
         assertEquals(1, plan.maxConcurrentOffers());
-        assertEquals(85, plan.allocationPercent());
-        assertEquals(76, plan.quantity());
-        assertEquals(760, plan.maximumSpend());
+        assertEquals(100, plan.allocationPercent());
+        assertEquals(90, plan.quantity());
+        assertEquals(900, plan.maximumSpend());
+    }
+
+    @Test
+    void oneGpCanFundOneGpStarterItem() {
+        CapitalAwarePolicy.Plan plan = CapitalAwarePolicy.plan(1, 1, 100);
+        assertTrue(plan.isFundable());
+        assertEquals(1, plan.quantity());
+        assertEquals(1, plan.maximumSpend());
+        assertEquals(100, plan.allocationPercent());
     }
 
     @Test
