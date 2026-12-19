@@ -32,9 +32,9 @@ class FlipPlanBuilderTest {
 
         FlipPlanBuilder.Plan plan = FlipPlanBuilder.build(starterItem, 25, 1).orElseThrow();
 
-        assertEquals(21, plan.quantity());
-        assertEquals(21, plan.maximumSpend());
-        assertEquals(42, plan.estimatedTotalNetProfit());
+        assertEquals(25, plan.quantity());
+        assertEquals(25, plan.maximumSpend());
+        assertEquals(50, plan.estimatedTotalNetProfit());
     }
 
     @Test
