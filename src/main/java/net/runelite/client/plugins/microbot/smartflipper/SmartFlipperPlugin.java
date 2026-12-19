@@ -119,7 +119,7 @@ public class SmartFlipperPlugin extends Plugin {
     @Provides
     SmartFlipperConfig provideConfig(ConfigManager configManager) {
         // Remove the obsolete opt-in key left by older builds. Trading is
-        // automatic now; there is no user-facing live-trading switch.
+        // automatic now; there is no separate enable switch.
         configManager.unsetConfiguration("smartflipper", "liveTradingEnabled");
         return configManager.getConfig(SmartFlipperConfig.class);
     }
@@ -959,7 +959,7 @@ public class SmartFlipperPlugin extends Plugin {
                 }
             }
         } catch (IOException markerFailure) {
-            pauseExecution("Could not persist the execution marker; refusing to continue live trading.");
+            pauseExecution("Could not persist the execution marker; refusing to continue automated execution.");
             log.error("Smart Flipper could not persist its in-progress marker", markerFailure);
         } catch (RuntimeException failure) {
             pauseExecution("Unexpected execution error: " + failure.getMessage());
