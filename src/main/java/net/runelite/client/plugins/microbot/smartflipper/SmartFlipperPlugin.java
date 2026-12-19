@@ -467,21 +467,16 @@ public class SmartFlipperPlugin extends Plugin {
      * deciding that the withdrawal failed or allowing another attempt.
      */
     private Optional<Integer> waitForInventoryGp(long minimumGp, long timeoutMillis) {
-        long deadline = System.nanoTime()
-                + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
-        while (System.nanoTime() < deadline) {
-            if (Microbot.getClientThread() == null) return Optional.empty();
+        java.util.concurrent.atomic.AtomicReference<Integer> latestBalance =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        boolean reached = net.runelite.client.plugins.microbot.util.Global.sleepUntil(() -> {
+            if (Microbot.getClientThread() == null) return false;
             Optional<Integer> balance = Microbot.getClientThread()
                     .runOnClientThreadOptional(() -> Rs2Inventory.itemQuantity(995));
-            if (balance.isPresent() && balance.get() >= minimumGp) return balance;
-            try {
-                Thread.sleep(100L);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                return Optional.empty();
-            }
-        }
-        return Optional.empty();
+            balance.ifPresent(latestBalance::set);
+            return balance.isPresent() && balance.get() >= minimumGp;
+        }, (int) Math.min(Integer.MAX_VALUE, Math.max(1L, timeoutMillis)));
+        return reached ? Optional.ofNullable(latestBalance.get()) : Optional.empty();
     }
 
     /**
@@ -825,6 +820,12 @@ public class SmartFlipperPlugin extends Plugin {
             scanStatus = "Automated trading waiting for login.";
             return;
         }
+        // Confirm the interface before evaluating a slot snapshot. A closed
+        // GE is a temporary readiness state, not an ownership-audit failure.
+        if (!Rs2GrandExchange.isOpen() || Rs2GrandExchange.isOfferScreenOpen()) {
+            scanStatus = "Market scan ready; waiting for the GE overview before placing an order.";
+            return;
+        }
         // Foreign offers belong to the player, not this plugin. They occupy
         // their own slots but must not prevent use of other confirmed-empty slots.
         // An ownership mismatch on a slot we registered remains a hard stop.
@@ -835,10 +836,6 @@ public class SmartFlipperPlugin extends Plugin {
         if (geGateway == null || geGateway.getLastSnapshot().stream()
                 .noneMatch(slot -> !slot.isOccupied() && slot.isAvailable())) {
             scanStatus = "No empty GE slot; waiting for an offer to finish.";
-            return;
-        }
-        if (!Rs2GrandExchange.isOpen() || Rs2GrandExchange.isOfferScreenOpen()) {
-            scanStatus = "Waiting for the GE overview to be open.";
             return;
         }
         if (Microbot.getClientThread() == null) {
