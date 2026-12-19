@@ -1542,26 +1542,50 @@ public class SmartFlipperPlugin extends Plugin {
         return lastScanEpochMillis;
     }
 
+    private boolean awaitWorkerTermination(ExecutorService executor, long timeoutSeconds) {
+        try {
+            return executor.awaitTermination(timeoutSeconds, TimeUnit.SECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
     @Override
     protected void shutDown() {
         if (script != null) {
             script.shutdown();
         }
         if (executionCoordinator != null) executionCoordinator.requestStop();
+        sessionGeneration++; // invalidate any market result still completing during shutdown
+        boolean scannerStopped = true;
         if (scannerExecutor != null) {
             scannerExecutor.shutdownNow();
+            scannerStopped = awaitWorkerTermination(scannerExecutor, 3);
             scannerExecutor = null;
         }
         if (navigationExecutor != null) {
             navigationExecutor.shutdownNow();
+            boolean navigationStopped = awaitWorkerTermination(navigationExecutor, 5);
             navigationExecutor = null;
+            if (navigationStopped) {
+                navigationInProgress.set(false);
+                navigationTarget = "";
+                navigationStatus = "Stopped";
+            }
         }
         if (executionExecutor != null) {
-            // Interrupt a worker parked in the global manual-pause wait as well
-            // as any polling sleep. The in-progress marker remains for recovery
-            // if a GE action was already accepted.
+            // Interrupt a worker parked in a Microbot wait. If it does not stop,
+            // keep executionInProgress true so a re-enabled plugin cannot start
+            // recovery actions concurrently with the old worker.
             executionExecutor.shutdownNow();
+            boolean tradeStopped = awaitWorkerTermination(executionExecutor, 5);
             executionExecutor = null;
+            if (tradeStopped) {
+                executionInProgress.set(false);
+            } else if (executionInProgress.get()) {
+                pauseExecution("Previous trade worker has not stopped yet; recovery will wait for it.");
+            }
         }
         priceClient = null;
         historyWriter = null;
@@ -1598,11 +1622,14 @@ public class SmartFlipperPlugin extends Plugin {
         pendingSellRetryAfterMillis.clear();
         noFillCooldownUntil.clear();
         executionInProgress.set(false);
-        marketScanInProgress.set(false);
-        marketScanCompleted = true;
-        navigationInProgress.set(false);
-        navigationTarget = "";
-        navigationStatus = "Stopped";
+        if (scannerStopped) {
+            marketScanInProgress.set(false);
+            marketScanCompleted = true;
+        }
+        if (!navigationInProgress.get()) {
+            navigationTarget = "";
+            navigationStatus = "Stopped";
+        }
         sessionReady = false;
         bankrollReadyForWorkflow = false;
         geReadyForWorkflow = false;
