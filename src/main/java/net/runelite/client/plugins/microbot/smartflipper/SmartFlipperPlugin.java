@@ -1642,9 +1642,9 @@ public class SmartFlipperPlugin extends Plugin {
         }
 
         if (executionExecutor != null) {
-            // A queued task is cancelled before it can touch the game. A running
-            // task keeps its busy flag until its finally block exits. Buy intent
-            // is persisted before queueing, so restart recovery remains fail-closed.
+            // shutdownNow is non-blocking. A queued task is cancelled before it
+            // can touch the game; a running task keeps its busy flag until its
+            // finally block exits. Buy intent is persisted before queueing.
             List<Runnable> cancelled = executionExecutor.shutdownNow();
             executionExecutor = null;
             if (!cancelled.isEmpty() && executionWorkerGeneration == shutdownGeneration) {
