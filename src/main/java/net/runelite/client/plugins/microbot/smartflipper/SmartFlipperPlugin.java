@@ -715,8 +715,16 @@ public class SmartFlipperPlugin extends Plugin {
                 return;
             }
             List<Opportunity> buyCandidates = null;
+            long freeSlots = geGateway == null ? 0L : geGateway.getLastSnapshot().stream()
+                    .filter(slot -> !slot.isOccupied() && slot.isAvailable()).count();
+            boolean heldInventory = pendingSellBook != null
+                    && pendingSellBook.snapshot().stream().anyMatch(saved -> saved.slot() < 0);
+            boolean noCapacityForAnotherBuy = freeSlots == 0
+                    || (heldInventory && freeSlots <= 1);
             long marketScanAge = System.currentTimeMillis() - lastMarketScanEpochMillis;
-            if (lastMarketScanEpochMillis > 0 && marketScanAge <= 60_000L) {
+            if (noCapacityForAnotherBuy) {
+                buyCandidates = List.of();
+            } else if (lastMarketScanEpochMillis > 0 && marketScanAge <= 60_000L) {
                 buyCandidates = opportunities.stream()
                         .filter(candidate -> pendingSellBook == null
                                 || !pendingSellBook.containsItem(candidate.itemId()))
