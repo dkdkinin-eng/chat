@@ -1568,8 +1568,7 @@ public class SmartFlipperPlugin extends Plugin {
             navigationExecutor.shutdownNow();
             boolean navigationStopped = awaitWorkerTermination(navigationExecutor, 5);
             navigationExecutor = null;
-            if (navigationStopped) {
-                navigationInProgress.set(false);
+            if (navigationStopped && !navigationInProgress.get()) {
                 navigationTarget = "";
                 navigationStatus = "Stopped";
             }
@@ -1581,9 +1580,11 @@ public class SmartFlipperPlugin extends Plugin {
             executionExecutor.shutdownNow();
             boolean tradeStopped = awaitWorkerTermination(executionExecutor, 5);
             executionExecutor = null;
-            if (tradeStopped) {
+            if (tradeStopped && executionInProgress.get()
+                    && (inProgressFlagPath == null || !Files.exists(inProgressFlagPath))) {
+                // A queued task may have been removed before it wrote its marker.
                 executionInProgress.set(false);
-            } else if (executionInProgress.get()) {
+            } else if (!tradeStopped && executionInProgress.get()) {
                 pauseExecution("Previous trade worker has not stopped yet; recovery will wait for it.");
             }
         }
@@ -1622,8 +1623,7 @@ public class SmartFlipperPlugin extends Plugin {
         pendingSellRetryAfterMillis.clear();
         noFillCooldownUntil.clear();
         executionInProgress.set(false);
-        if (scannerStopped) {
-            marketScanInProgress.set(false);
+        if (scannerStopped && !marketScanInProgress.get()) {
             marketScanCompleted = true;
         }
         if (!navigationInProgress.get()) {
