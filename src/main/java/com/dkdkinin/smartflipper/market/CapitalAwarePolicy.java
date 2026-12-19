@@ -50,10 +50,12 @@ public final class CapitalAwarePolicy {
     }
 
     public static int waitFor(long availableGp) {
-        if (availableGp < 1_000L) return 25; // inside the requested 20–30 second window
-        if (availableGp < 10_000L) return 15;
-        if (availableGp < 100_000L) return 10;
-        return 7;
+        // High-volume starter items should not leave the engine idle for
+        // 25 seconds before it can reprice and move to another candidate.
+        if (availableGp < 1_000L) return 8;
+        if (availableGp < 10_000L) return 7;
+        if (availableGp < 100_000L) return 6;
+        return 6;
     }
 
     public static int allocationFor(long availableGp) {
