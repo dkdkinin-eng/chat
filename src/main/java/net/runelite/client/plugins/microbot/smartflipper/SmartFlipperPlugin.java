@@ -1387,6 +1387,10 @@ public class SmartFlipperPlugin extends Plugin {
      * can safely resume; any fill means an inventory position needs review.
      */
     private boolean attemptAutomaticRecovery() {
+        if (executionInProgress.get() || navigationInProgress.get()) {
+            scanStatus = "Recovery waiting for the previous trade/navigation worker to stop";
+            return false;
+        }
         if (pendingSellBook != null && pendingSellBook.size() > 0) {
             scanStatus = "Recovery paused: saved sell positions must be reconciled before any offer is touched.";
             return false;
