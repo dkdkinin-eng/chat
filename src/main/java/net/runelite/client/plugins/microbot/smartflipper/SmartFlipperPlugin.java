@@ -1101,11 +1101,14 @@ public class SmartFlipperPlugin extends Plugin {
                     scanStatus = "Sell maintenance executor is unavailable.";
                     return false;
                 }
-                executionExecutor.submit(() -> maintainPendingSell(position));
+                final long workerGeneration = sessionGeneration;
+                executionWorkerGeneration = workerGeneration;
+                executionExecutor.submit(() -> maintainPendingSell(position, workerGeneration));
                 scanStatus = "Checking resting sell: " + position.itemName();
                 return true;
             } catch (RuntimeException rejected) {
                 executionInProgress.set(false);
+                executionWorkerGeneration = -1L;
                 pauseExecution("Could not queue pending sell maintenance: " + rejected.getMessage());
                 return true;
             }
@@ -1113,7 +1116,7 @@ public class SmartFlipperPlugin extends Plugin {
         return false;
     }
 
-    private void maintainPendingSell(PendingSellPosition position) {
+    private void maintainPendingSell(PendingSellPosition position, long workerGeneration) {
         boolean markerCreated = false;
         try {
             if (inProgressFlagPath == null) {
@@ -1189,7 +1192,10 @@ public class SmartFlipperPlugin extends Plugin {
             pauseExecution("Unexpected pending sell maintenance error: " + failure.getMessage());
             log.error("Smart Flipper pending sell maintenance failed", failure);
         } finally {
-            executionInProgress.set(false);
+            if (executionWorkerGeneration == workerGeneration) {
+                executionInProgress.set(false);
+                executionWorkerGeneration = -1L;
+            }
         }
     }
 
