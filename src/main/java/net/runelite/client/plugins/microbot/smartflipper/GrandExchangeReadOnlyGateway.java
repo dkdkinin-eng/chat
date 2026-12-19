@@ -91,7 +91,16 @@ final class GrandExchangeReadOnlyGateway {
                 availabilityDiagnostic = "native available slots=" + nativeAvailable;
             }
         } catch (RuntimeException availabilityFailure) {
-            availabilityDiagnostic = "native availability read failed: "
+            // Preserve a useful F2P/member slot view even if Microbot's helper
+            // fails. The offer array remains authoritative for occupancy.
+            int maxSlots = net.runelite.client.plugins.microbot.util.player.Rs2Player.isMember() ? 8 : 3;
+            for (int slot = 0; slot < maxSlots; slot++) {
+                GrandExchangeOffer offer = offers[slot];
+                if (offer == null || offer.getState() == GrandExchangeOfferState.EMPTY) {
+                    nativeAvailable.add(slot);
+                }
+            }
+            availabilityDiagnostic = "native availability read failed; used offer-array fallback: "
                     + availabilityFailure.getClass().getSimpleName() + ": " + availabilityFailure.getMessage();
         }
 
