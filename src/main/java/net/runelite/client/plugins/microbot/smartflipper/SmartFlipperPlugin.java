@@ -1277,11 +1277,13 @@ public class SmartFlipperPlugin extends Plugin {
             pauseExecution("Unexpected pending sell maintenance error: " + failure.getMessage());
             log.error("Smart Flipper pending sell maintenance failed", failure);
         } finally {
+            if (executionWorkerThread == Thread.currentThread()) {
+                executionWorkerThread = null;
+            }
             if (executionWorkerGeneration == workerGeneration) {
                 executionInProgress.set(false);
                 executionWorkerGeneration = -1L;
                 executionFuture = null;
-                executionWorkerThread = null;
             }
         }
     }
