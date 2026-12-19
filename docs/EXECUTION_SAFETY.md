@@ -1,6 +1,18 @@
 # Smart Flipper execution safety and integration notes
 
-This is the checklist for implementing the executor; it does not claim that execution is already enabled.
+This document describes the current automated executor and the checks required before each release. Build success is not proof of in-game execution correctness.
+
+## Microbot 2.6.74 development-guidance cross-check
+
+The plugin is compiled against the exact 2.6.74 client artifact. Review changes against the upstream `AGENTS.md`, `runelite-client/src/main/java/net/runelite/client/plugins/microbot/AGENTS.md`, and the state-machine guide at that same tag.
+
+- Keep HTTP market-data work off the client thread.
+- Put raw RuneLite client-state reads inside `runOnClientThreadOptional` / `invoke`; use Microbot utilities for interactions and widget access.
+- Never block the client thread. Use Microbot `Global.sleepUntil` for game-state waits, and always inspect its result.
+- Re-query state after each asynchronous game action; a helper return or timeout is not proof that the server accepted an action.
+- Do not instantiate Microbot caches/queryables directly.
+- Keep startup/shutdown fast, idempotent, and clean up scheduled work.
+- The current plugin still uses a plugin-owned scheduled workflow rather than Microbot's recommended `Script` + `StateMachineScript` structure for multi-phase automation. Treat migration to that structure as an outstanding architecture task, not as already compliant.
 
 ## Runtime architecture
 - Keep HTTP market-data work on a dedicated background executor.
@@ -48,7 +60,7 @@ This is the checklist for implementing the executor; it does not claim that exec
 2. Build against the exact published Microbot client version used by the user.
 3. Runtime read-only test: login detection, GE walking, inventory/bank snapshots, and all eight GE slots; no offers.
 4. Paper mode using conservative fill assumptions; do not claim a fill without a real observed execution.
-5. Single capped live offer only after the user explicitly enables live mode and reviews amount, item, price, and maximum loss exposure.
+5. Verify the automatic execution path in-game with the user monitoring the first orders; confirm the selected item, amount, price, slot ownership, and recovery behavior. Do not treat a successful build as an in-game test.
 6. Verify restart, logout, full inventory, bank PIN, world hop, stale API data, no available GE slots, partial fills, and manual takeover before increasing trade limits.
 
 ## Version compatibility
