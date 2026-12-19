@@ -1607,58 +1607,49 @@ public class SmartFlipperPlugin extends Plugin {
         return lastScanEpochMillis;
     }
 
-    private boolean awaitWorkerTermination(ExecutorService executor, long timeoutSeconds) {
-        try {
-            return executor.awaitTermination(timeoutSeconds, TimeUnit.SECONDS);
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            return false;
-        }
-    }
-
     @Override
     protected void shutDown() {
-        if (script != null) {
-            script.shutdown();
-        }
+        if (script != null) script.shutdown();
         if (executionCoordinator != null) executionCoordinator.requestStop();
+
         long shutdownGeneration = sessionGeneration;
-        sessionGeneration++; // invalidate any market result still completing during shutdown
-        boolean scannerStopped = true;
+        sessionGeneration++; // invalidate scan results and prevent queued workers starting new actions
+
         if (scannerExecutor != null) {
-            scannerExecutor.shutdownNow();
-            scannerStopped = awaitWorkerTermination(scannerExecutor, 3);
+            List<Runnable> cancelled = scannerExecutor.shutdownNow();
             scannerExecutor = null;
+            if (!cancelled.isEmpty() && marketScanTaskGeneration == shutdownGeneration) {
+                marketScanInProgress.set(false);
+                marketScanCompleted = true;
+                marketScanTaskGeneration = -1L;
+            }
         }
+
         if (navigationExecutor != null) {
-            navigationExecutor.shutdownNow();
-            boolean navigationStopped = awaitWorkerTermination(navigationExecutor, 5);
+            List<Runnable> cancelled = navigationExecutor.shutdownNow();
             navigationExecutor = null;
-            if (navigationStopped && navigationWorkerGeneration == shutdownGeneration) {
+            if (!cancelled.isEmpty() && navigationWorkerGeneration == shutdownGeneration) {
                 navigationInProgress.set(false);
                 navigationWorkerGeneration = -1L;
                 navigationTarget = "";
                 navigationStatus = "Stopped";
-            } else if (!navigationInProgress.get()) {
-                navigationTarget = "";
-                navigationStatus = "Stopped";
             }
         }
+
         if (executionExecutor != null) {
-            // Interrupt a worker parked in a Microbot wait. If it does not stop,
-            // keep executionInProgress true so a re-enabled plugin cannot start
-            // recovery actions concurrently with the old worker.
-            executionExecutor.shutdownNow();
-            boolean tradeStopped = awaitWorkerTermination(executionExecutor, 5);
+            // A queued task is cancelled before it can touch the game. A running
+            // task keeps its busy flag until its finally block exits. Buy intent
+            // is persisted before queueing, so restart recovery remains fail-closed.
+            List<Runnable> cancelled = executionExecutor.shutdownNow();
             executionExecutor = null;
-            if (tradeStopped && executionWorkerGeneration == shutdownGeneration) {
-                // A queued task may have been removed before it wrote its marker.
+            if (!cancelled.isEmpty() && executionWorkerGeneration == shutdownGeneration) {
                 executionInProgress.set(false);
                 executionWorkerGeneration = -1L;
-            } else if (!tradeStopped && executionInProgress.get()) {
-                pauseExecution("Previous trade worker has not stopped yet; recovery will wait for it.");
+            } else if (executionInProgress.get()) {
+                pauseExecution("Previous trade worker was interrupted; inspect the GE before recovery.");
             }
         }
+
         priceClient = null;
         historyWriter = null;
         executionHistoryWriter = null;
@@ -1694,10 +1685,7 @@ public class SmartFlipperPlugin extends Plugin {
         mismatchedOfferCount = 0;
         pendingSellRetryAfterMillis.clear();
         noFillCooldownUntil.clear();
-        executionInProgress.set(false);
-        if (scannerStopped && !marketScanInProgress.get()) {
-            marketScanCompleted = true;
-        }
+        if (!marketScanInProgress.get()) marketScanCompleted = true;
         if (!navigationInProgress.get()) {
             navigationTarget = "";
             navigationStatus = "Stopped";
@@ -1710,5 +1698,4 @@ public class SmartFlipperPlugin extends Plugin {
         workflowErrorAtMillis = 0;
         lastAutomaticRecoveryAttemptMillis = 0;
         overlayManager.remove(overlay);
-    }
-}
+    }}
