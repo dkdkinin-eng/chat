@@ -668,6 +668,10 @@ public class SmartFlipperPlugin extends Plugin {
                     : "No inventory GP; bank check already completed";
             return currentInventoryGp > 0;
         }
+        if (navigationInProgress.get()) {
+            scanStatus = "Waiting for active navigation to " + navigationTarget;
+            return false;
+        }
         long targetFloat = maxGpPerTrade();
         if (currentInventoryGp >= targetFloat) {
             bankrollCheckComplete = true;
@@ -870,6 +874,10 @@ public class SmartFlipperPlugin extends Plugin {
         }
         if (now - loggedInSinceMillis < POST_LOGIN_SETTLE_MILLIS) {
             scanStatus = "Waiting after login";
+            return false;
+        }
+        if (navigationInProgress.get()) {
+            scanStatus = "Waiting for active navigation to " + navigationTarget;
             return false;
         }
 
