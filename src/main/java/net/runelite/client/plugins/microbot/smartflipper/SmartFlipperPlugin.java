@@ -217,11 +217,21 @@ public class SmartFlipperPlugin extends Plugin {
             }
             if (!tradeActiveAtStart) {
                 boolean hasPendingSells = pendingSellBook != null && pendingSellBook.size() > 0;
-                if ((!ensureWorkingBankroll() && !hasPendingSells)
-                        || !ensureGrandExchangeOpen()) return;
-                updateGeSlotStatus();
-                // Sell maintenance must still run when every GP coin is deployed.
-                if (maybeSchedulePendingSellMaintenance()) return;
+                if (!ensureWorkingBankroll() && !hasPendingSells) return;
+
+                // Market discovery does not depend on the GE widget being open.
+                // Keep scanning while navigation, interface loading, or a PIN
+                // prompt is being resolved; only slot inspection and execution
+                // require a confirmed GE overview.
+                boolean geReady = ensureGrandExchangeOpen();
+                if (geReady) {
+                    updateGeSlotStatus();
+                    // Sell maintenance must still run when every GP coin is deployed.
+                    if (maybeSchedulePendingSellMaintenance()) return;
+                } else {
+                    geSnapshotValid = false;
+                    geSlotStatus = "GE overview not ready; market scan continues";
+                }
             }
 
             // During an active trade the scanner is deliberately market-data-only:
@@ -260,8 +270,17 @@ public class SmartFlipperPlugin extends Plugin {
             // universe instead of missing profitable niche items outside a
             // hand-maintained starter list. Membership is checked against the
             // current world before any item can become a candidate.
-            boolean membersWorld = Microbot.getClient() != null
-                    && Microbot.getClient().getWorldType().contains(net.runelite.api.WorldType.MEMBERS);
+            Optional<Boolean> membersWorldSnapshot = Microbot.getClientThread()
+                    .runOnClientThreadOptional(() -> {
+                        net.runelite.api.Client client = Microbot.getClient();
+                        return client != null && client.getWorldType() != null
+                                && client.getWorldType().contains(net.runelite.api.WorldType.MEMBERS);
+                    });
+            if (!membersWorldSnapshot.isPresent()) {
+                scanStatus = "Waiting for world-state snapshot";
+                return;
+            }
+            boolean membersWorld = membersWorldSnapshot.get();
             MarketScanner scanner = new MarketScanner(
                     priceClient,
                     MAX_QUOTE_AGE_SECONDS,
@@ -543,10 +562,23 @@ public class SmartFlipperPlugin extends Plugin {
             return true;
         }
         geOverviewSinceMillis = 0;
+        geSnapshotValid = false;
 
-        // Retry indefinitely while the player remains at the GE and the
-        // overview is not open. A 10-second cooldown prevents rapid repeated
-        // clicks while allowing recovery from delayed widgets or missed input.
+        // A visible PIN prompt is a user action, not a failed clerk interaction.
+        // Do not repeatedly click the clerk while the player is entering the PIN.
+        Optional<Boolean> pinPrompt = Microbot.getClientThread()
+                .runOnClientThreadOptional(Rs2Bank::isBankPinWidgetVisible);
+        if (!pinPrompt.isPresent()) {
+            scanStatus = "Waiting for GE interface state";
+            return false;
+        }
+        if (pinPrompt.get()) {
+            scanStatus = "Bank PIN required to open Grand Exchange";
+            return false;
+        }
+
+        // Retry without an arbitrary attempt cap. The cooldown gives the previous
+        // asynchronous interface request time to settle before another interaction.
         if (now - lastOpenAttemptMillis < 10_000L) {
             scanStatus = "Waiting for GE interface confirmation";
             return false;
@@ -559,7 +591,11 @@ public class SmartFlipperPlugin extends Plugin {
             scanStatus = "Grand Exchange opened; waiting for interface to settle";
             return false;
         }
-        scanStatus = "GE open not confirmed; will retry";
+        Optional<Boolean> pinAfterAttempt = Microbot.getClientThread()
+                .runOnClientThreadOptional(Rs2Bank::isBankPinWidgetVisible);
+        scanStatus = pinAfterAttempt.orElse(false)
+                ? "Bank PIN required to open Grand Exchange"
+                : "GE open not confirmed; market scan continues and opening will retry";
         return false;
     }
 
