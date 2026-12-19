@@ -80,6 +80,7 @@ public class SmartFlipperPlugin extends Plugin {
     private final AtomicBoolean navigationInProgress = new AtomicBoolean(false);
     private volatile String navigationTarget = "";
     private volatile String navigationStatus = "Not started";
+    @Inject
     private SmartFlipperScript script;
     private final AtomicBoolean marketScanInProgress = new AtomicBoolean(false);
     private volatile boolean marketScanCompleted = true;
@@ -206,7 +207,7 @@ public class SmartFlipperPlugin extends Plugin {
             thread.setDaemon(true);
             return thread;
         });
-        script = new SmartFlipperScript(this);
+        script.attach(this);
         script.run(config);
         if (executionPaused) {
             log.warn("Automated trading paused: recovery flag exists at {}", recoveryFlagPath);
@@ -652,20 +653,36 @@ public class SmartFlipperPlugin extends Plugin {
                     scanStatus = "Walking to Grand Exchange bank";
                     return false;
                 }
-                if (now - lastBankWalkAttemptMillis < 30_000L) {
-                    scanStatus = navigationStatus.contains("UNREACHABLE")
-                            ? "Bank route unavailable; waiting before retry"
-                            : "Travelling to Grand Exchange bank";
-                    if (currentInventoryGp > 0 && navigationStatus.contains("UNREACHABLE")) {
+                WalkerState walkStep = Rs2Walker.walkStep(
+                        BankLocation.GRAND_EXCHANGE.getWorldPoint(), 4);
+                if (walkStep == WalkerState.ARRIVED) {
+                    // The fresh client-thread distance check above is authoritative.
+                } else if (walkStep == WalkerState.MOVING) {
+                    scanStatus = "Walking to Grand Exchange bank";
+                    return false;
+                } else if (walkStep == WalkerState.EXIT) {
+                    scanStatus = "Microbot walker is not ready for bank navigation";
+                    if (currentInventoryGp > 0) {
                         bankrollCheckComplete = true;
                         return true;
                     }
                     return false;
+                } else {
+                    if (now - lastBankWalkAttemptMillis < 30_000L) {
+                        scanStatus = navigationStatus.contains("UNREACHABLE")
+                                ? "Bank route unavailable; waiting before retry"
+                                : "Waiting for full bank route";
+                        if (currentInventoryGp > 0 && navigationStatus.contains("UNREACHABLE")) {
+                            bankrollCheckComplete = true;
+                            return true;
+                        }
+                        return false;
+                    }
+                    lastBankWalkAttemptMillis = now;
+                    requestNavigation(BankLocation.GRAND_EXCHANGE.getWorldPoint(), 4, "BANK");
+                    scanStatus = "Using full Microbot route to Grand Exchange bank";
+                    return false;
                 }
-                lastBankWalkAttemptMillis = now;
-                requestNavigation(BankLocation.GRAND_EXCHANGE.getWorldPoint(), 4, "BANK");
-                scanStatus = "Walking to Grand Exchange bank";
-                return false;
             }
         }
 
@@ -812,17 +829,29 @@ public class SmartFlipperPlugin extends Plugin {
                 scanStatus = "Walking to Grand Exchange";
                 return false;
             }
-            if (now - lastWalkAttemptMillis < 30_000L) {
-                scanStatus = navigationStatus.contains("UNREACHABLE") || navigationStatus.contains("EXIT")
-                        ? "GE route unavailable; waiting before retry"
-                        : "Travelling to Grand Exchange";
+            WalkerState walkStep = Rs2Walker.walkStep(
+                    BankLocation.GRAND_EXCHANGE.getWorldPoint(), GE_ARRIVAL_DISTANCE_TILES);
+            if (walkStep == WalkerState.ARRIVED) {
+                // The client-thread distance check above is authoritative.
+            } else if (walkStep == WalkerState.MOVING) {
+                scanStatus = "Walking to Grand Exchange";
+                return false;
+            } else if (walkStep == WalkerState.EXIT) {
+                scanStatus = "Microbot walker is not ready for GE navigation";
+                return false;
+            } else {
+                if (now - lastWalkAttemptMillis < 30_000L) {
+                    scanStatus = navigationStatus.contains("UNREACHABLE") || navigationStatus.contains("EXIT")
+                            ? "GE route unavailable; waiting before retry"
+                            : "Travelling to Grand Exchange";
+                    return false;
+                }
+                lastWalkAttemptMillis = now;
+                requestNavigation(BankLocation.GRAND_EXCHANGE.getWorldPoint(),
+                        GE_ARRIVAL_DISTANCE_TILES, "GE");
+                scanStatus = "Using full Microbot route to Grand Exchange";
                 return false;
             }
-            lastWalkAttemptMillis = now;
-            requestNavigation(BankLocation.GRAND_EXCHANGE.getWorldPoint(),
-                    GE_ARRIVAL_DISTANCE_TILES, "GE");
-            scanStatus = "Walking to Grand Exchange";
-            return false;
         }
 
         reachedGrandExchange = true;
@@ -1481,7 +1510,6 @@ public class SmartFlipperPlugin extends Plugin {
     protected void shutDown() {
         if (script != null) {
             script.shutdown();
-            script = null;
         }
         if (executionCoordinator != null) executionCoordinator.requestStop();
         if (scannerExecutor != null) {
