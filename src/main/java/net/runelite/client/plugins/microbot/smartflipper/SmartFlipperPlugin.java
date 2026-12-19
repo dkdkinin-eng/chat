@@ -57,6 +57,9 @@ public class SmartFlipperPlugin extends Plugin {
     private static final int GE_ARRIVAL_DISTANCE_TILES = 8;
     private static final long POST_LOGIN_SETTLE_MILLIS = 5_000L;
     private static final long POST_GE_OPEN_SETTLE_MILLIS = 2_500L;
+    // After two unfilled buy attempts, rotate to other items instead of
+    // selecting the same stale candidate on the next 15-second scan.
+    private static final long NO_FILL_ITEM_COOLDOWN_MILLIS = TimeUnit.MINUTES.toMillis(15);
 
     @Inject
     private SmartFlipperConfig config;
@@ -70,6 +73,8 @@ public class SmartFlipperPlugin extends Plugin {
     private ScheduledExecutorService scannerExecutor;
     private ExecutorService executionExecutor;
     private final AtomicBoolean executionInProgress = new AtomicBoolean(false);
+    private final java.util.concurrent.ConcurrentHashMap<Integer, Long> noFillCooldownUntil =
+            new java.util.concurrent.ConcurrentHashMap<>();
     private WikiPriceClient priceClient;
     private ScanHistoryWriter historyWriter;
     private ExecutionHistoryWriter executionHistoryWriter;
@@ -625,18 +630,43 @@ public class SmartFlipperPlugin extends Plugin {
         }
         long budget = Math.min((long) inventoryGp.get(), maxGpPerTrade());
         FlipPlanBuilder.Plan selectedPlan = null;
+        int coolingDownItems = 0;
+        long now = System.currentTimeMillis();
         for (Opportunity opportunity : found) {
+            Long cooldownUntil = noFillCooldownUntil.get(opportunity.itemId());
+            if (cooldownUntil != null) {
+                if (cooldownUntil > now) {
+                    coolingDownItems++;
+                    continue;
+                }
+                noFillCooldownUntil.remove(opportunity.itemId(), cooldownUntil);
+            }
             Optional<FlipPlanBuilder.Plan> plan = FlipPlanBuilder.build(
                     opportunity, budget, MINIMUM_NET_PROFIT_PER_ITEM);
-            if (plan.isPresent()) {
-                selectedPlan = plan.get();
-                break;
+            if (!plan.isPresent()) continue;
+
+            // Prefer the best expected return for the actual bankroll, then
+            // use five-minute liquidity as the tie-breaker. This avoids
+            // choosing a one-unit-margin item when another affordable item
+            // can produce more total GP in the same order.
+            FlipPlanBuilder.Plan candidate = plan.get();
+            if (selectedPlan == null
+                    || candidate.estimatedTotalNetProfit() > selectedPlan.estimatedTotalNetProfit()
+                    || (candidate.estimatedTotalNetProfit() == selectedPlan.estimatedTotalNetProfit()
+                        && candidate.opportunity().volume5m() > selectedPlan.opportunity().volume5m())
+                    || (candidate.estimatedTotalNetProfit() == selectedPlan.estimatedTotalNetProfit()
+                        && candidate.opportunity().volume5m() == selectedPlan.opportunity().volume5m()
+                        && candidate.opportunity().estimatedReturnPercent()
+                            > selectedPlan.opportunity().estimatedReturnPercent())) {
+                selectedPlan = candidate;
             }
         }
         if (selectedPlan == null) {
-            scanStatus = found.isEmpty()
-                    ? "No profitable items in the current starter shortlist"
-                    : "Candidates found, but none fit the available GP and profit limits";
+            scanStatus = coolingDownItems > 0
+                    ? "No-fill cooldown active for " + coolingDownItems + " item(s); waiting for other fundable candidates"
+                    : found.isEmpty()
+                        ? "No profitable items in the current starter shortlist"
+                        : "Candidates found, but none fit the available GP and profit limits";
             return;
         }
 
@@ -682,6 +712,12 @@ public class SmartFlipperPlugin extends Plugin {
             FlipExecutionCoordinator.ExecutionResult result = coordinator.executeOne(
                     selectedPlan, MINIMUM_NET_PROFIT_PER_ITEM);
             scanStatus = "Live trade " + result.getStatus() + ": " + result.getMessage();
+            if (result.getStatus() == FlipExecutionCoordinator.Status.NO_FILL) {
+                long cooldownUntil = System.currentTimeMillis() + NO_FILL_ITEM_COOLDOWN_MILLIS;
+                noFillCooldownUntil.put(selectedPlan.opportunity().itemId(), cooldownUntil);
+                log.info("Smart Flipper exhausted two buy attempts for {}; cooling this item down for 15 minutes",
+                        selectedPlan.opportunity().itemName());
+            }
             log.info("Smart Flipper execution {}: {}", result.getStatus(), result.getMessage());
             if (executionHistory != null) {
                 try {
