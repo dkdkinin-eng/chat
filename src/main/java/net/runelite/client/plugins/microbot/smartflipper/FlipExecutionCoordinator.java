@@ -12,6 +12,7 @@ import com.dkdkinin.smartflipper.market.OfferRetryPolicy;
 import com.dkdkinin.smartflipper.market.Opportunity;
 import com.dkdkinin.smartflipper.market.WikiPriceClient;
 import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.ScriptPauseController;
 
 import java.io.IOException;
 import java.util.List;
@@ -21,8 +22,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * One-flip bounded coordinator. The plugin invokes it only when opt-in live
- * trading is enabled, and always from the scanner worker rather than the client thread.
+ * Coordinates one bounded flip from a dedicated worker thread. Every blocking
+ * wait and every GE action cooperates with Microbot's global manual-pause control.
  */
 final class FlipExecutionCoordinator {
     enum Status {
@@ -74,9 +75,9 @@ final class FlipExecutionCoordinator {
         stopRequested.set(true);
     }
 
-    synchronized ExecutionResult executeOne(FlipPlanBuilder.Plan plan, long minimumNetProfitPerItem) {
-        if (stopRequested.get()) {
-            return ExecutionResult.failed(Status.FAILED, "Plugin is shutting down; no new offer will be placed.");
+    ExecutionResult executeOne(FlipPlanBuilder.Plan plan, long minimumNetProfitPerItem) {
+        if (!awaitResumeOrStop()) {
+            return ExecutionResult.failed(Status.FAILED, "Execution paused or plugin is shutting down before a new offer.");
         }
         if (plan == null || minimumNetProfitPerItem < 0) {
             return ExecutionResult.failed(Status.FAILED, "Invalid flip plan.");
@@ -93,8 +94,8 @@ final class FlipExecutionCoordinator {
         if (initial == null) {
             return ExecutionResult.failed(Status.FAILED, "No fresh market quote is available for this item.");
         }
-        if (stopRequested.get()) {
-            return ExecutionResult.failed(Status.FAILED, "Plugin is shutting down; no buy offer will be placed.");
+        if (!awaitResumeOrStop()) {
+            return ExecutionResult.failed(Status.FAILED, "Execution paused or plugin is shutting down before buy submission.");
         }
         long currentNetPerItem = initial.estimatedSellPrice() - initial.estimatedTax()
                 - initial.estimatedBuyPrice();
@@ -110,8 +111,8 @@ final class FlipExecutionCoordinator {
             return ExecutionResult.failed(Status.FAILED, "Fresh buy price is outside the available capital budget.");
         }
 
-        if (stopRequested.get()) {
-            return ExecutionResult.failed(Status.FAILED, "Shutdown requested before buy submission.");
+        if (!awaitResumeOrStop()) {
+            return ExecutionResult.failed(Status.FAILED, "Execution paused or shutdown requested before buy submission.");
         }
         GrandExchangeOfferSubmitter.PlacementResult buyPlacement = submitter.placeBuy(
                 initial.itemName(), initial.itemId(),
@@ -142,6 +143,10 @@ final class FlipExecutionCoordinator {
             return ExecutionResult.failed(Status.RECOVERY_REQUIRED, "Could not transition buy offer to cancellation.");
         }
 
+        if (!awaitResumeOrStop()) {
+            lifecycle.requireRecovery();
+            return ExecutionResult.failed(Status.RECOVERY_REQUIRED, "Paused or shutting down before buy collection; offer remains tracked.");
+        }
         GrandExchangeOwnedOfferController.Result buyCollection =
                 controller.cancelAndCollect(buyPlacement.getSlot(), initial.itemId(),
                         com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side.BUY);
@@ -184,6 +189,9 @@ final class FlipExecutionCoordinator {
                             return new ExecutionResult(Status.NO_FILL, 0, 0, 0, 0, 0,
                                     "Shutdown requested before the bounded buy retry.");
                         }
+                        if (!awaitResumeOrStop()) {
+                            return ExecutionResult.failed(Status.NO_FILL, "Paused or shutting down before the bounded buy retry.");
+                        }
                         GrandExchangeOfferSubmitter.PlacementResult retryPlacement =
                                 submitter.placeBuy(retryQuote.itemName(), retryQuote.itemId(),
                                         (int) retryQuantity, (int) retryPrice);
@@ -205,6 +213,10 @@ final class FlipExecutionCoordinator {
                             retryLifecycle.requireRecovery();
                             return ExecutionResult.failed(Status.RECOVERY_REQUIRED,
                                     "Bounded buy retry was interrupted before cancellation.");
+                        }
+                        if (!awaitResumeOrStop()) {
+                            retryLifecycle.requireRecovery();
+                            return ExecutionResult.failed(Status.RECOVERY_REQUIRED, "Paused or shutting down before buy-retry collection.");
                         }
                         GrandExchangeOwnedOfferController.Result retryCollection =
                                 controller.cancelAndCollect(retryPlacement.getSlot(), retryQuote.itemId(),
@@ -342,6 +354,9 @@ final class FlipExecutionCoordinator {
         if (quantity <= 0 || quantity > Integer.MAX_VALUE || price <= 0 || price > Integer.MAX_VALUE) {
             return BatchResult.failed("Sell quantity or price is outside Microbot's supported range.");
         }
+        if (!awaitResumeOrStop()) {
+            return BatchResult.stopped("Paused or shutting down before sell offer placement; items remain in inventory.");
+        }
         GrandExchangeOfferSubmitter.PlacementResult placement = submitter.placeSell(
                 itemName, itemId, (int) quantity, (int) price);
         if (!placement.isConfirmed()) return BatchResult.failed(placement.getMessage());
@@ -356,6 +371,9 @@ final class FlipExecutionCoordinator {
             return BatchResult.failed("Could not transition sell offer to cancellation.");
         }
 
+        if (!awaitResumeOrStop()) {
+            return BatchResult.stopped("Paused or shutting down before sell collection; offer remains tracked.");
+        }
         GrandExchangeOwnedOfferController.Result collection = controller.cancelAndCollect(
                 placement.getSlot(), itemId,
                 com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side.SELL);
@@ -427,6 +445,7 @@ final class FlipExecutionCoordinator {
         long deadline = System.nanoTime()
                 + TimeUnit.SECONDS.toNanos(Math.max(1, maximumWaitSeconds));
         while (System.nanoTime() < deadline) {
+            if (!awaitResumeOrStop()) return false;
             Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = gateway.snapshot();
             if (snapshot.isPresent()) {
                 GrandExchangeReadOnlyGateway.SlotSnapshot offer = snapshot.get().get(slot);
@@ -448,6 +467,14 @@ final class FlipExecutionCoordinator {
             }
         }
         return true;
+    }
+
+    /**
+     * Custom executor threads do not inherit Microbot's Script-loop pause.
+     * Await resume only from this worker thread, never the client/UI thread.
+     */
+    private boolean awaitResumeOrStop() {
+        return !stopRequested.get() && ScriptPauseController.awaitResume() && !stopRequested.get();
     }
 
     private boolean isTerminalOfferState(String state) {
