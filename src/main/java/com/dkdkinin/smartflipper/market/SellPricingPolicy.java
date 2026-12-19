@@ -41,6 +41,10 @@ public final class SellPricingPolicy {
         }
         reduced = Math.max(1L, Math.min(currentPrice - 1L, reduced));
         if (availableGp <= 0) {
+            // Do not undercut the observed best-buy reference indefinitely.
+            // If our ask is already at or below it, further reductions are
+            // unlikely to improve execution and would only deepen the loss.
+            if (currentPrice <= fastSellReference) return OptionalLong.empty();
             return OptionalLong.of(Math.max(1L, Math.min(reduced, fastSellReference)));
         }
         long tax = GrandExchangeTax.calculate(itemName, reduced);
