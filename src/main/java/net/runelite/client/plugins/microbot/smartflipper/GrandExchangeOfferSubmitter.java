@@ -28,7 +28,6 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 final class GrandExchangeOfferSubmitter {
     private static final long POST_SUBMIT_TIMEOUT_MILLIS = 5_000;
-    private static final long POST_SUBMIT_POLL_MILLIS = 150;
     private final GrandExchangeReadOnlyGateway readOnlyGateway;
     private final OwnedOfferLedger ownedOfferLedger;
     private final OfferOwnershipReconciler ownershipReconciler;
@@ -78,8 +77,13 @@ final class GrandExchangeOfferSubmitter {
                 || Microbot.getClient().isClientThread()) {
             return PlacementResult.failed("Offer submission must run off the client thread.");
         }
-        if (!Microbot.isLoggedIn() || !Rs2GrandExchange.isOpen()
-                || Rs2GrandExchange.isOfferScreenOpen() || Rs2Widget.isWidgetVisible(InterfaceID.GeOffers.SETUP)) {
+        Optional<Boolean> overviewReady = Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            net.runelite.api.Client client = Microbot.getClient();
+            return client != null && client.getGameState() == net.runelite.api.GameState.LOGGED_IN
+                    && Rs2GrandExchange.isOpen() && !Rs2GrandExchange.isOfferScreenOpen()
+                    && !Rs2Widget.isWidgetVisible(InterfaceID.GeOffers.SETUP);
+        });
+        if (!overviewReady.orElse(false)) {
             return PlacementResult.failed("Log in and open the GE overview before submitting an offer.");
         }
         Optional<String> resolvedItemName = Microbot.getClientThread().runOnClientThreadOptional(() -> {
