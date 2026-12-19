@@ -51,7 +51,9 @@ public class SmartFlipperPlugin extends Plugin {
     private static final int MINIMUM_VOLUME_5M = 1;
     private static final double MINIMUM_RETURN_PERCENT = 1.0;
     private static final int SCAN_INTERVAL_SECONDS = 15;
-    private static final int MINIMUM_NET_PROFIT_PER_ITEM = 10;
+    // Starter accounts need to be allowed to trade low-value items; the ROI,
+    // liquidity and fresh-quote checks remain the primary quality filters.
+    private static final int MINIMUM_NET_PROFIT_PER_ITEM = 1;
     private static final int GE_ARRIVAL_DISTANCE_TILES = 8;
     private static final long POST_LOGIN_SETTLE_MILLIS = 5_000L;
     private static final long POST_GE_OPEN_SETTLE_MILLIS = 2_500L;
