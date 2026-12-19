@@ -39,6 +39,30 @@ final class GrandExchangeOfferSubmitter {
         this.placementVerifier = new OfferPlacementVerifier();
     }
 
+    /**
+     * Selects the first slot that both Microbot and the ownership snapshot agree
+     * is available. This is the single slot-selection entry point for execution.
+     */
+    synchronized int findAvailableSlot() {
+        synchronized (ownedOfferLedger) {
+            if (Microbot.getClient() == null || Microbot.getClientThread() == null
+                    || Microbot.getClient().isClientThread()
+                    || !Microbot.isLoggedIn() || !Rs2GrandExchange.isOpen()
+                    || Rs2GrandExchange.isOfferScreenOpen()) {
+                return -1;
+            }
+            Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> snapshot = readOnlyGateway.snapshot();
+            if (!snapshot.isPresent()) return -1;
+            OfferOwnershipReconciler.Result ownership = ownershipReconciler.reconcile(
+                    ownedOfferLedger, toOwnershipObservations(snapshot.get()));
+            if (!ownership.validSnapshot() || ownership.slots().stream()
+                    .anyMatch(slot -> slot.status() == OfferOwnershipReconciler.Status.OWNED_MISMATCH)) {
+                return -1;
+            }
+            return selectAvailableSlot(snapshot.get(), -1);
+        }
+    }
+
     synchronized PlacementResult placeBuy(String itemName, int itemId, int slot,
                                            int quantity, int price) {
         synchronized (ownedOfferLedger) {
@@ -117,23 +141,16 @@ final class GrandExchangeOfferSubmitter {
             return PlacementResult.failed("GE ownership mismatch; refusing to place another offer.");
         }
 
-        int targetSlot = requestedSlot;
-        if (side == OwnedOfferLedger.Side.SELL) {
-            targetSlot = firstEmptySlot(before);
-        }
-        if (targetSlot < 0 || targetSlot > 7 || before.get(targetSlot).isOccupied()
-                || ownedOfferLedger.get(targetSlot).isPresent()) {
-            return PlacementResult.failed("No verified free slot is available.");
-        }
-        final int selectedSlot = targetSlot;
-        Optional<Boolean> slotAvailable = Microbot.getClientThread().runOnClientThreadOptional(
-                () -> Rs2GrandExchange.isSlotAvailable(GrandExchangeSlots.values()[selectedSlot]));
-        if (!slotAvailable.orElse(false)) {
-            return PlacementResult.failed("Microbot does not confirm that GE slot is accessible and empty.");
+        int targetSlot = selectAvailableSlot(before, requestedSlot);
+        if (targetSlot < 0) {
+            return PlacementResult.failed("No slot is simultaneously available in Microbot and the ownership snapshot.");
         }
 
+        // Microbot's SELL path deliberately chooses the first available slot
+        // itself after interacting with the inventory item. The slot is still
+        // predicted here for post-action verification, but is not a SELL input.
         GrandExchangeRequest request = GrandExchangeRequest.builder()
-                .slot(GrandExchangeSlots.values()[targetSlot])
+                .slot(side == OwnedOfferLedger.Side.BUY ? GrandExchangeSlots.values()[targetSlot] : null)
                 .action(side == OwnedOfferLedger.Side.BUY ? GrandExchangeAction.BUY : GrandExchangeAction.SELL)
                 .itemName(itemName)
                 .exact(true)
@@ -189,11 +206,27 @@ final class GrandExchangeOfferSubmitter {
         return PlacementResult.failedAfterAction("No matching new offer appeared within the confirmation window. Inspect the GE manually; do not retry blindly.");
     }
 
-    private int firstEmptySlot(List<GrandExchangeReadOnlyGateway.SlotSnapshot> slots) {
-        for (GrandExchangeReadOnlyGateway.SlotSnapshot slot : slots) {
-            if (!slot.isOccupied()) return slot.getSlot();
+    private int selectAvailableSlot(List<GrandExchangeReadOnlyGateway.SlotSnapshot> snapshot,
+                                    int preferredSlot) {
+        Optional<Integer> nativeSlot = Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            GrandExchangeSlots[] available = Rs2GrandExchange.getAvailableSlots();
+            if (available == null || available.length == 0) return -1;
+            if (preferredSlot >= 0) {
+                for (GrandExchangeSlots slot : available) {
+                    if (slot.ordinal() == preferredSlot) return preferredSlot;
+                }
+                return -1;
+            }
+            return available[0].ordinal();
+        });
+        if (!nativeSlot.isPresent()) return -1;
+        int selected = nativeSlot.get();
+        if (selected < 0 || selected >= snapshot.size()
+                || snapshot.get(selected).isOccupied()
+                || ownedOfferLedger.get(selected).isPresent()) {
+            return -1;
         }
-        return -1;
+        return selected;
     }
 
     private List<OfferOwnershipReconciler.SlotObservation> toOwnershipObservations(
