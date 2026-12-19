@@ -35,6 +35,7 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -98,6 +99,8 @@ public class SmartFlipperPlugin extends Plugin {
     private volatile long workflowErrorAtMillis;
     private final AtomicBoolean executionInProgress = new AtomicBoolean(false);
     private volatile long executionWorkerGeneration = -1L;
+    private volatile Future<?> executionFuture;
+    private volatile Thread executionWorkerThread;
     private final java.util.concurrent.ConcurrentHashMap<Integer, Long> noFillCooldownUntil =
             new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<Integer, Long> pendingSellRetryAfterMillis =
@@ -262,6 +265,18 @@ public class SmartFlipperPlugin extends Plugin {
     public void onGameStateChanged(GameStateChanged event) {
         if (event.getGameState() != net.runelite.api.GameState.LOGGED_IN) {
             updateSessionReadiness(false);
+            if (executionInProgress.get()) {
+                Future<?> activeTrade = executionFuture;
+                if (activeTrade != null) {
+                    boolean cancelled = activeTrade.cancel(true);
+                    if (cancelled && executionWorkerThread == null) {
+                        executionInProgress.set(false);
+                        executionWorkerGeneration = -1L;
+                        executionFuture = null;
+                    }
+                }
+                pauseExecution("Game session ended during an active trade; inspect the GE and inventory before resuming.");
+            }
             if (navigationExecutor != null) {
                 List<Runnable> cancelled = navigationExecutor.shutdownNow();
                 navigationExecutor = null;
@@ -1154,12 +1169,13 @@ public class SmartFlipperPlugin extends Plugin {
                 }
                 final long workerGeneration = sessionGeneration;
                 executionWorkerGeneration = workerGeneration;
-                executionExecutor.submit(() -> maintainPendingSell(position, workerGeneration));
+                executionFuture = executionExecutor.submit(() -> maintainPendingSell(position, workerGeneration));
                 scanStatus = "Checking resting sell: " + position.itemName();
                 return true;
             } catch (RuntimeException rejected) {
                 executionInProgress.set(false);
                 executionWorkerGeneration = -1L;
+                executionFuture = null;
                 pauseExecution("Could not queue pending sell maintenance: " + rejected.getMessage());
                 return true;
             }
@@ -1168,6 +1184,7 @@ public class SmartFlipperPlugin extends Plugin {
     }
 
     private void maintainPendingSell(PendingSellPosition position, long workerGeneration) {
+        executionWorkerThread = Thread.currentThread();
         final PendingSellBook workerBook = pendingSellBook;
         final PendingSellStore workerStore = pendingSellStore;
         final GrandExchangeReadOnlyGateway workerGateway = geGateway;
@@ -1263,6 +1280,8 @@ public class SmartFlipperPlugin extends Plugin {
             if (executionWorkerGeneration == workerGeneration) {
                 executionInProgress.set(false);
                 executionWorkerGeneration = -1L;
+                executionFuture = null;
+                executionWorkerThread = null;
             }
         }
     }
@@ -1376,11 +1395,12 @@ public class SmartFlipperPlugin extends Plugin {
                     StandardOpenOption.WRITE);
             final long workerGeneration = sessionGeneration;
             executionWorkerGeneration = workerGeneration;
-            executionExecutor.submit(() -> executePlan(planToExecute, executionBudget, workerGeneration));
+            executionFuture = executionExecutor.submit(() -> executePlan(planToExecute, executionBudget, workerGeneration));
             scanStatus = "Buy candidate queued: " + planToExecute.opportunity().itemName();
         } catch (IOException | RuntimeException rejected) {
             executionInProgress.set(false);
             executionWorkerGeneration = -1L;
+            executionFuture = null;
             try {
                 if (inProgressFlagPath != null) Files.deleteIfExists(inProgressFlagPath);
             } catch (IOException cleanupFailure) {
@@ -1392,6 +1412,7 @@ public class SmartFlipperPlugin extends Plugin {
     }
 
     private void executePlan(FlipPlanBuilder.Plan selectedPlan, long budget, long workerGeneration) {
+        executionWorkerThread = Thread.currentThread();
         FlipExecutionCoordinator coordinator = executionCoordinator;
         ExecutionHistoryWriter executionHistory = executionHistoryWriter;
         PendingSellBook workerBook = pendingSellBook;
@@ -1480,6 +1501,8 @@ public class SmartFlipperPlugin extends Plugin {
             if (executionWorkerGeneration == workerGeneration) {
                 executionInProgress.set(false);
                 executionWorkerGeneration = -1L;
+                executionFuture = null;
+                executionWorkerThread = null;
             }
         }
     }
