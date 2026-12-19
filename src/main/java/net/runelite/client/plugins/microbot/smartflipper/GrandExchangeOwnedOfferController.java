@@ -97,9 +97,7 @@ final class GrandExchangeOwnedOfferController {
 
         long filledQuantity = terminal.getFilledQuantity();
         long transactedGp = terminal.getTransactedGp();
-        long expectedItemDelta = side == com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side.BUY
-                ? filledQuantity
-                : terminal.getTotalQuantity() - filledQuantity;
+        long expectedItemDelta = expectedInventoryDelta(side, filledQuantity);
 
         // This is deliberately slot-specific; no collect-all helper is used.
         Rs2GrandExchange.collectOffer(GrandExchangeSlots.values()[slot], false);
@@ -231,6 +229,17 @@ final class GrandExchangeOwnedOfferController {
             }
             return total;
         });
+    }
+
+    static long expectedInventoryDelta(
+            com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side side,
+            long filledQuantity) {
+        if (side == null || filledQuantity < 0) {
+            throw new IllegalArgumentException("side and non-negative fill quantity are required");
+        }
+        // A buy adds filled items to inventory; a sell removes filled items.
+        return side == com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side.BUY
+                ? filledQuantity : -filledQuantity;
     }
 
     private boolean matchesOwned(GrandExchangeReadOnlyGateway.SlotSnapshot snapshot,
