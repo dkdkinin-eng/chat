@@ -11,6 +11,7 @@ import com.dkdkinin.smartflipper.market.MarketScanner;
 import com.dkdkinin.smartflipper.market.Opportunity;
 import com.dkdkinin.smartflipper.market.WikiPriceClient;
 import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.api.ChatMessageType;
 import net.runelite.client.plugins.microbot.util.bank.enums.BankLocation;
 import net.runelite.client.plugins.microbot.util.grandexchange.Rs2GrandExchange;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
@@ -47,7 +48,7 @@ public class SmartFlipperPlugin extends Plugin {
     private static final int MAX_QUOTE_AGE_SECONDS = 180;
     private static final int MINIMUM_VOLUME_5M = 25;
     private static final double MINIMUM_RETURN_PERCENT = 1.0;
-    private static final int SCAN_INTERVAL_SECONDS = 60;
+    private static final int SCAN_INTERVAL_SECONDS = 15;
     private static final int MINIMUM_NET_PROFIT_PER_ITEM = 10;
     private static final int GE_ARRIVAL_DISTANCE_TILES = 8;
     private static final long POST_LOGIN_SETTLE_MILLIS = 5_000L;
@@ -170,13 +171,19 @@ public class SmartFlipperPlugin extends Plugin {
             lastMarketScanEpochMillis = now;
 
             updateGeSlotStatus();
+            java.util.Set<Integer> starterItems = StarterItemCatalog.forMode(config.capitalMode());
+            sendChatbox("Scan started: " + availableGp + " GP; "
+                    + config.capitalMode() + " shortlist (" + starterItems.size() + " items).");
             MarketScanner scanner = new MarketScanner(
                     priceClient,
                     MAX_QUOTE_AGE_SECONDS,
                     MINIMUM_VOLUME_5M,
                     MINIMUM_RETURN_PERCENT,
-                    status -> scanStatus = status);
-            List<Opportunity> found = scanner.scan(availableGp);
+                    status -> {
+                        scanStatus = status;
+                        sendChatbox(status);
+                    });
+            List<Opportunity> found = scanner.scan(availableGp, starterItems);
             opportunities = found;
             lastScanEpochMillis = System.currentTimeMillis();
             if (historyWriter != null) {
@@ -187,6 +194,17 @@ public class SmartFlipperPlugin extends Plugin {
                 }
             }
             scanStatus = found.size() + " candidate items";
+            sendChatbox("Scan complete: " + found.size() + " affordable candidates.");
+            int chatCandidates = Math.min(3, found.size());
+            for (int i = 0; i < chatCandidates; i++) {
+                Opportunity item = found.get(i);
+                sendChatbox(item.itemName() + ": buy " + item.estimatedBuyPrice()
+                        + " / sell " + item.estimatedSellPrice()
+                        + " / net +" + item.estimatedNetProfitPerItem() + " GP each.");
+            }
+            if (found.isEmpty()) {
+                sendChatbox("No shortlist item passed budget, freshness, volume and profit checks.");
+            }
             maybeExecute(found);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
@@ -292,6 +310,26 @@ public class SmartFlipperPlugin extends Plugin {
 
         scanStatus = "At Grand Exchange; waiting for overview";
         return false;
+    }
+
+    /**
+     * Publish concise scanner updates in the in-game chatbox. All client API
+     * access is marshalled onto the RuneLite client thread.
+     */
+    private void sendChatbox(String message) {
+        if (message == null || message.trim().isEmpty()
+                || !Microbot.isLoggedIn() || Microbot.getClientThread() == null) {
+            return;
+        }
+        String line = "[Smart Flipper] " + message;
+        if (line.length() > 150) line = line.substring(0, 147) + "...";
+        final String chatLine = line;
+        Microbot.getClientThread().invoke(() -> {
+            net.runelite.api.Client client = Microbot.getClient();
+            if (client != null) {
+                client.addChatMessage(ChatMessageType.ENGINE, "", chatLine, "", false);
+            }
+        });
     }
 
     private void updateGeSlotStatus() {
@@ -402,6 +440,7 @@ public class SmartFlipperPlugin extends Plugin {
         }
         if (selectedPlan == null) {
             scanStatus = "Live trading: no candidate meets capital and profit limits.";
+            sendChatbox("No fundable flip meets the minimum net-profit rule.");
             return;
         }
 
@@ -420,9 +459,13 @@ public class SmartFlipperPlugin extends Plugin {
 
             scanStatus = "Live trading: executing one bounded flip for "
                     + selectedPlan.opportunity().itemName();
+            sendChatbox("Buying " + selectedPlan.quantity() + " x "
+                    + selectedPlan.opportunity().itemName() + " at "
+                    + selectedPlan.opportunity().estimatedBuyPrice() + " GP each.");
             FlipExecutionCoordinator.ExecutionResult result = coordinator.executeOne(
                     selectedPlan, MINIMUM_NET_PROFIT_PER_ITEM);
             scanStatus = "Live trade " + result.getStatus() + ": " + result.getMessage();
+            sendChatbox("Trade " + result.getStatus() + ": " + result.getMessage());
             log.info("Smart Flipper execution {}: {}", result.getStatus(), result.getMessage());
             if (executionHistory != null) {
                 try {
