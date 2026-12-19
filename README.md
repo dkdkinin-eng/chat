@@ -4,9 +4,9 @@ An automated Old School RuneScape Grand Exchange flipping plugin for Microbot.
 
 ## What it does
 
-- Discovers tradeable items from OSRS Wiki market data: latest trades, five-minute and one-hour prices/volume, and item mapping.
+- Discovers tradeable items from OSRS Wiki market data: latest trades, five-minute aggregate prices/volume, and item mapping.
 - Filters stale quotes, weak or one-sided liquidity, missing mappings, invalid buy limits, and estimates after-tax profit.
-- Uses a single **Progressive** capital mode. Per-item order size scales with available GP, the item buy limit, and the current bankroll allocation policy.
+- Uses a single **Progressive** capital mode. Orders can use the full available inventory GP, capped by the item's GE buy limit and valid price/profit checks.
 - Checks inventory GP and, when needed, the live GE bank balance. It can withdraw working capital automatically.
 - Navigates to the GE, waits for a confirmed overview, audits the complete eight-slot state, and submits only when a verified free slot is available.
 - Tracks actual buy fills, partial fills, average acquisition cost, sell positions, collected GP, and resting sell offers.
@@ -39,14 +39,7 @@ The exact Microbot client dependency is pinned to **2.6.74**. Do not assume APIs
 
 The settings panel intentionally exposes only one setting: **Capital mode: Progressive**.
 
-The internal allocation policy scales by available GP:
-
-| Available GP | Order budget allocation | Initial offer wait |
-|---:|---:|---:|
-| Under 1,000 | 100% | 8 seconds |
-| 1,000–9,999 | 70% | 7 seconds |
-| 10,000–99,999 | 50% | 6 seconds |
-| 100,000+ | 35% | 6 seconds |
+Progressive mode can commit up to **100% of currently free inventory GP** to a single buy order. The item buy limit, integer price bounds, tax, and minimum net-profit floor still constrain the order. Initial offer waits are 8 seconds below 1,000 GP, 7 seconds below 10,000 GP, and 6 seconds above that.
 
 The planner also respects the item's GE buy limit, price bounds, tax, and minimum net-profit floor. Buy execution remains serialized; resting sell offers can occupy separate slots while the next buy is prepared.
 
@@ -82,7 +75,7 @@ After a restart, unknown offers are not adopted. If a recovery marker exists, in
 
 ## Market-data limitations
 
-OSRS Wiki `latest` values are the latest transaction prints, not current bid/ask quotes. The five-minute and one-hour endpoints provide aggregate prices and volume, not queue position or depth. A displayed spread is only a candidate estimate. Realized results depend on competing offers, queue position, later market flow, GE tax, and the actual quantity filled.
+OSRS Wiki `latest` values are the latest transaction prints, not current bid/ask quotes. The five-minute endpoint provides aggregate prices and volume, not queue position or depth. The scanner does not wait on a one-hour volume feed. A displayed spread is only a candidate estimate. Realized results depend on competing offers, queue position, later market flow, GE tax, and the actual quantity filled.
 
 The scanner uses quote-age, liquidity, and profitability checks, but those checks cannot guarantee a fill or profit. A low-volume item can remain unfilled or move against the offer.
 
@@ -98,7 +91,7 @@ The scanner uses quote-age, liquidity, and profitability checks, but those check
 gradle clean test build
 ```
 
-The plugin JAR is created under `build/libs/SmartFlipper-0.2.0.jar`.
+The plugin JAR is created under `build/libs/SmartFlipper-0.3.0.jar`.
 
 To compile against a different published Microbot release, pass `-PmicrobotClientVersion=VERSION` and verify that exact API before using the JAR.
 
