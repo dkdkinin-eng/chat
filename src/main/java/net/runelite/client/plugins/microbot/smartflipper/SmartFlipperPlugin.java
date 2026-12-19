@@ -322,11 +322,18 @@ public class SmartFlipperPlugin extends Plugin {
             return currentInventoryGp > 0;
         }
         if (Rs2Bank.getBankLiveEpoch() <= 0) {
-            // An already-open bank may predate this plugin's live cache.
-            // Reopen it once so Microbot can receive a fresh bank-container event.
+            // A missing bank-container snapshot must not trap a starter account
+            // in a bank/GE loop when it already has usable inventory GP.
             Rs2Bank.closeBank();
             lastBankWalkAttemptMillis = 0;
-            scanStatus = "Refreshing live bank contents";
+            if (currentInventoryGp > 0) {
+                bankrollCheckComplete = true;
+                reachedGrandExchange = false;
+                scanStatus = "Bank contents unavailable; using inventory GP: "
+                        + currentInventoryGp;
+                return true;
+            }
+            scanStatus = "Waiting for live bank contents";
             return false;
         }
 
