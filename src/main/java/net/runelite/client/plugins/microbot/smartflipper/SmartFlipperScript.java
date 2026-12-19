@@ -247,7 +247,7 @@ final class SmartFlipperScript extends StateMachineScript<SmartFlipperScript.Sta
         return State.ERROR;
     }
 
-    public boolean run() {
+    public boolean run(SmartFlipperConfig config) {
         plugin.setWorkflowStatus("Waiting for login");
         mainScheduledFuture = scheduledExecutorService.scheduleWithFixedDelay(() -> {
             try {
