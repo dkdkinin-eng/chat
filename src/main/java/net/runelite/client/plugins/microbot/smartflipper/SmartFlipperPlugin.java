@@ -110,6 +110,9 @@ public class SmartFlipperPlugin extends Plugin {
     private volatile long lastWalkAttemptMillis;
     private volatile long lastBankWalkAttemptMillis;
     private volatile long lastBankOpenAttemptMillis;
+    private volatile long pendingBankWithdrawalStartGp;
+    private volatile long pendingBankWithdrawalTargetGp;
+    private volatile long pendingBankWithdrawalStartedAtMillis;
     private volatile long lastOpenAttemptMillis;
     private volatile long loggedInSinceMillis;
     private volatile long geOverviewSinceMillis;
@@ -124,6 +127,7 @@ public class SmartFlipperPlugin extends Plugin {
     private volatile long lastAutomaticRecoveryAttemptMillis;
     private Path recoveryFlagPath;
     private Path inProgressFlagPath;
+    private Path bankWithdrawalFlagPath;
 
     @Provides
     SmartFlipperConfig provideConfig(ConfigManager configManager) {
@@ -141,9 +145,13 @@ public class SmartFlipperPlugin extends Plugin {
                 ".microbot", "smartflipper");
         recoveryFlagPath = historyDirectory.resolve("recovery-required.flag");
         inProgressFlagPath = historyDirectory.resolve("execution-in-progress.flag");
-        executionPaused = Files.exists(recoveryFlagPath) || Files.exists(inProgressFlagPath);
+        bankWithdrawalFlagPath = historyDirectory.resolve("bank-withdrawal-pending.flag");
+        executionPaused = Files.exists(recoveryFlagPath) || Files.exists(inProgressFlagPath)
+                || Files.exists(bankWithdrawalFlagPath);
         if (Files.exists(inProgressFlagPath) && !Files.exists(recoveryFlagPath)) {
             pauseExecution("Previous live execution was interrupted. Inspect the GE and inventory before resuming.");
+        } else if (Files.exists(bankWithdrawalFlagPath) && !Files.exists(recoveryFlagPath)) {
+            pauseExecution("A previous bank withdrawal was interrupted. Check inventory and bank balance before resuming.");
         }
         historyWriter = new ScanHistoryWriter(historyDirectory, 20);
         executionHistoryWriter = new ExecutionHistoryWriter(historyDirectory, 30);
@@ -251,6 +259,7 @@ public class SmartFlipperPlugin extends Plugin {
         lastOpenAttemptMillis = 0;
         lastWalkAttemptMillis = 0;
         lastBankWalkAttemptMillis = 0;
+        lastBankOpenAttemptMillis = 0;
         geSnapshotValid = false;
         lastGeAuditEpochMillis = 0;
         lastMarketScanEpochMillis = 0;
@@ -500,6 +509,44 @@ public class SmartFlipperPlugin extends Plugin {
             return false;
         }
         currentInventoryGp = inventory.get();
+        // A withdrawal request is treated as pending until its exact inventory
+        // balance is observed. Never issue the same withdrawal again just because
+        // the bank/inventory container update was delayed.
+        if (pendingBankWithdrawalTargetGp > 0) {
+            if (currentInventoryGp >= pendingBankWithdrawalTargetGp) {
+                if (!Rs2Bank.closeBank()) {
+                    scanStatus = "GP withdrawal confirmed; waiting for bank to close";
+                    return false;
+                }
+                try {
+                    if (bankWithdrawalFlagPath == null) {
+                        pauseExecution("Bank withdrawal completed but its recovery marker path is unavailable.");
+                        return false;
+                    }
+                    Files.deleteIfExists(bankWithdrawalFlagPath);
+                } catch (IOException markerFailure) {
+                    pauseExecution("GP withdrawal completed but its marker could not be cleared: "
+                            + markerFailure.getMessage());
+                    return false;
+                }
+                pendingBankWithdrawalStartGp = 0;
+                pendingBankWithdrawalTargetGp = 0;
+                pendingBankWithdrawalStartedAtMillis = 0;
+                bankrollCheckComplete = true;
+                reachedGrandExchange = false;
+                geOverviewSinceMillis = 0;
+                scanStatus = "Bankroll ready: " + currentInventoryGp + " GP";
+                return true;
+            }
+            if (now - pendingBankWithdrawalStartedAtMillis >= 15_000L) {
+                pauseExecution("Bank withdrawal outcome is uncertain. Inspect inventory and bank balance before resuming; no duplicate withdrawal will be sent.");
+                return false;
+            }
+            scanStatus = "Waiting for GP withdrawal confirmation: "
+                    + currentInventoryGp + "/" + pendingBankWithdrawalTargetGp + " GP";
+            return false;
+        }
+
         // Bank access is a once-per-login check, not a condition tied to the
         // current inventory balance. Resetting this at 0 GP caused an empty
         // bank to be reopened every five seconds forever.
@@ -602,46 +649,38 @@ public class SmartFlipperPlugin extends Plugin {
             scanStatus = "Could not set bank withdrawal to item mode";
             return false;
         }
-        scanStatus = "Withdrawing " + withdrawAmount + " GP";
-        if (!Rs2Bank.withdrawX(995, withdrawAmount)) {
-            scanStatus = "GP withdrawal failed; bank left open for inspection";
+        pendingBankWithdrawalStartGp = currentInventoryGp;
+        pendingBankWithdrawalTargetGp = currentInventoryGp + withdrawAmount;
+        pendingBankWithdrawalStartedAtMillis = now;
+        if (bankWithdrawalFlagPath == null) {
+            pendingBankWithdrawalStartGp = 0;
+            pendingBankWithdrawalTargetGp = 0;
+            pendingBankWithdrawalStartedAtMillis = 0;
+            scanStatus = "Bank withdrawal marker path is unavailable; refusing an untracked withdrawal";
             return false;
         }
-        Optional<Integer> after = waitForInventoryGp(
-                currentInventoryGp + withdrawAmount, 2_500L);
-        if (!after.isPresent()) {
-            scanStatus = "Waiting for GP withdrawal to appear in inventory";
+        try {
+            Path parent = bankWithdrawalFlagPath.getParent();
+            if (parent != null) Files.createDirectories(parent);
+            String marker = Instant.now() + "," + pendingBankWithdrawalStartGp
+                    + "," + pendingBankWithdrawalTargetGp;
+            Files.write(bankWithdrawalFlagPath, marker.getBytes(StandardCharsets.UTF_8),
+                    StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
+                    StandardOpenOption.WRITE);
+        } catch (IOException markerFailure) {
+            pendingBankWithdrawalStartGp = 0;
+            pendingBankWithdrawalTargetGp = 0;
+            pendingBankWithdrawalStartedAtMillis = 0;
+            scanStatus = "Could not persist bank withdrawal marker; refusing to withdraw";
+            log.error("Smart Flipper could not persist bank withdrawal marker", markerFailure);
             return false;
         }
-        currentInventoryGp = after.get();
-        if (!Rs2Bank.closeBank()) {
-            scanStatus = "GP withdrawn, but bank did not close; waiting";
-            return false;
-        }
-        bankrollCheckComplete = true;
-        reachedGrandExchange = false;
-        lastWalkAttemptMillis = 0;
-        geOverviewSinceMillis = 0;
-        scanStatus = "Bankroll ready: " + currentInventoryGp + " GP";
-        return true;
-    }
-
-    /**
-     * Bank withdrawal helpers can return after the input action, before the
-     * inventory container has refreshed. Wait for the actual GP balance before
-     * deciding that the withdrawal failed or allowing another attempt.
-     */
-    private Optional<Integer> waitForInventoryGp(long minimumGp, long timeoutMillis) {
-        java.util.concurrent.atomic.AtomicReference<Integer> latestBalance =
-                new java.util.concurrent.atomic.AtomicReference<>();
-        boolean reached = net.runelite.client.plugins.microbot.util.Global.sleepUntil(() -> {
-            if (Microbot.getClientThread() == null) return false;
-            Optional<Integer> balance = Microbot.getClientThread()
-                    .runOnClientThreadOptional(() -> Rs2Inventory.itemQuantity(995));
-            balance.ifPresent(latestBalance::set);
-            return balance.isPresent() && balance.get() >= minimumGp;
-        }, (int) Math.min(Integer.MAX_VALUE, Math.max(1L, timeoutMillis)));
-        return reached ? Optional.ofNullable(latestBalance.get()) : Optional.empty();
+        scanStatus = "Submitting GP withdrawal: " + withdrawAmount + " GP";
+        boolean withdrawalRequested = Rs2Bank.withdrawX(995, withdrawAmount);
+        scanStatus = withdrawalRequested
+                ? "GP withdrawal submitted; waiting for inventory confirmation"
+                : "GP withdrawal not confirmed; checking inventory before any retry";
+        return false;
     }
 
     /**
@@ -1394,7 +1433,12 @@ public class SmartFlipperPlugin extends Plugin {
         lastMarketScanEpochMillis = 0;
         lastWalkAttemptMillis = 0;
         lastBankWalkAttemptMillis = 0;
+        lastBankOpenAttemptMillis = 0;
         lastOpenAttemptMillis = 0;
+        pendingBankWithdrawalStartGp = 0;
+        pendingBankWithdrawalTargetGp = 0;
+        pendingBankWithdrawalStartedAtMillis = 0;
+        bankWithdrawalFlagPath = null;
         loggedInSinceMillis = 0;
         bankrollCheckComplete = false;
         geOverviewSinceMillis = 0;
