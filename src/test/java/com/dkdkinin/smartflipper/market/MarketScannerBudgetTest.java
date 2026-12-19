@@ -15,7 +15,7 @@ class MarketScannerBudgetTest {
     }
 
     @Test
-    void includesItemsOnlyWhenBothQuotedSidesFitTheUnitBudget() {
+    void budgetUsesAffordableBuySideEvenWhenSellQuoteIsHigher() {
         long now = 1_800_000_000L;
         PriceSnapshot affordable = new PriceSnapshot(1, 2_500, 3_900,
                 now - 5, now - 5, now);
@@ -25,7 +25,7 @@ class MarketScannerBudgetTest {
                 now - 5, now - 5, now);
 
         assertTrue(MarketScanner.isWithinUnitBudget(affordable, 4_000));
-        assertFalse(MarketScanner.isWithinUnitBudget(tooExpensiveOnOneSide, 4_000));
+        assertTrue(MarketScanner.isWithinUnitBudget(tooExpensiveOnOneSide, 4_000));
         assertFalse(MarketScanner.isWithinUnitBudget(tooExpensiveOnBothSides, 4_000));
     }
 
