@@ -555,6 +555,32 @@ public class SmartFlipperPlugin extends Plugin {
         return geSlotStatus;
     }
 
+    List<String> getGeSlotLines() {
+        GrandExchangeReadOnlyGateway gateway = geGateway;
+        if (gateway == null || gateway.getLastSnapshot().isEmpty()) {
+            return List.of("Waiting for GE slot snapshot");
+        }
+        List<String> lines = new java.util.ArrayList<>(8);
+        for (GrandExchangeReadOnlyGateway.SlotSnapshot slot : gateway.getLastSnapshot()) {
+            String prefix = (slot.getSlot() + 1) + " ";
+            if (!slot.isOccupied()) {
+                lines.add(prefix + "FREE");
+                continue;
+            }
+            String side = slot.isSelling() ? "SELL" : "BUY";
+            String name = slot.getItemName() == null || slot.getItemName().isBlank()
+                    ? "#" + slot.getItemId() : slot.getItemName();
+            lines.add(prefix + side + " " + name + " "
+                    + slot.getFilledQuantity() + "/" + slot.getTotalQuantity()
+                    + " " + slot.getState());
+        }
+        long ageMillis = Math.max(0, System.currentTimeMillis() - gateway.getLastSnapshotEpochMillis());
+        if (ageMillis > 10_000 && !lines.isEmpty()) {
+            lines.set(0, lines.get(0) + " (last read " + (ageMillis / 1000) + "s ago)");
+        }
+        return List.copyOf(lines);
+    }
+
     long getCurrentInventoryGp() {
         return currentInventoryGp;
     }
