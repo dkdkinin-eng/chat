@@ -3,6 +3,7 @@ package net.runelite.client.plugins.microbot.smartflipper;
 import net.runelite.api.GrandExchangeOffer;
 import net.runelite.api.GrandExchangeOfferState;
 import net.runelite.api.GameState;
+import net.runelite.api.WorldType;
 import net.runelite.client.plugins.microbot.Microbot;
 
 import java.util.ArrayList;
@@ -76,11 +77,16 @@ final class GrandExchangeReadOnlyGateway {
             return null;
         }
 
-        // Slot occupancy comes from the client offer array. Microbot's helper
-        // for available slots is a separate UI/game-state query; if it fails,
-        // it must not invalidate an otherwise complete eight-slot snapshot.
+        // Slot access depends on the world currently being played, not the
+        // account's membership-credit varbit. Microbot 2.6.74's getMaxSlots()
+        // uses Rs2Player.isMember(), which can misreport the five extra slots
+        // while the client is already in a members world.
+        boolean membersWorld = Microbot.getClient().getWorldType() != null
+                && Microbot.getClient().getWorldType().contains(WorldType.MEMBERS);
+        int maxAccessibleSlots = membersWorld ? 8 : 3;
         java.util.Set<Integer> nativeAvailable = new java.util.HashSet<>();
-        String availabilityDiagnostic = "native availability unavailable";
+        String availabilityDiagnostic = "world=" + (membersWorld ? "MEMBERS" : "F2P")
+                + ", accessible slots=" + maxAccessibleSlots;
         try {
             net.runelite.client.plugins.microbot.util.grandexchange.GrandExchangeSlots[] availableSlots =
                     net.runelite.client.plugins.microbot.util.grandexchange.Rs2GrandExchange.getAvailableSlots();
@@ -88,13 +94,12 @@ final class GrandExchangeReadOnlyGateway {
                 for (net.runelite.client.plugins.microbot.util.grandexchange.GrandExchangeSlots available : availableSlots) {
                     if (available != null) nativeAvailable.add(available.ordinal());
                 }
-                availabilityDiagnostic = "native available slots=" + nativeAvailable;
+                availabilityDiagnostic += ", native helper reports=" + nativeAvailable;
             }
         } catch (RuntimeException availabilityFailure) {
             // Preserve a useful F2P/member slot view even if Microbot's helper
             // fails. The offer array remains authoritative for occupancy.
-            int maxSlots = net.runelite.client.plugins.microbot.util.player.Rs2Player.isMember() ? 8 : 3;
-            for (int slot = 0; slot < maxSlots; slot++) {
+            for (int slot = 0; slot < maxAccessibleSlots; slot++) {
                 GrandExchangeOffer offer = offers[slot];
                 if (offer == null || offer.getState() == GrandExchangeOfferState.EMPTY) {
                     nativeAvailable.add(slot);
@@ -108,7 +113,7 @@ final class GrandExchangeReadOnlyGateway {
         for (int slot = 0; slot < SLOT_COUNT; slot++) {
             GrandExchangeOffer offer = offers[slot];
             if (offer == null) {
-                result.add(SlotSnapshot.empty(slot, nativeAvailable.contains(slot)));
+                result.add(SlotSnapshot.empty(slot, slot < maxAccessibleSlots));
                 continue;
             }
 
@@ -117,7 +122,7 @@ final class GrandExchangeReadOnlyGateway {
             // Match Microbot's own isSlotAvailable() semantics: EMPTY state is
             // authoritative. The client can retain a stale item ID in an empty slot.
             if (state == GrandExchangeOfferState.EMPTY) {
-                result.add(SlotSnapshot.empty(slot, nativeAvailable.contains(slot)));
+                result.add(SlotSnapshot.empty(slot, slot < maxAccessibleSlots));
                 continue;
             }
             if (state == null) {
