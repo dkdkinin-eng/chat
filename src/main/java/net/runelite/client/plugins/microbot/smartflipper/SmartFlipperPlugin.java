@@ -717,10 +717,7 @@ public class SmartFlipperPlugin extends Plugin {
             List<Opportunity> buyCandidates = null;
             long freeSlots = geGateway == null ? 0L : geGateway.getLastSnapshot().stream()
                     .filter(slot -> !slot.isOccupied() && slot.isAvailable()).count();
-            boolean heldInventory = pendingSellBook != null
-                    && pendingSellBook.snapshot().stream().anyMatch(saved -> saved.slot() < 0);
-            boolean noCapacityForAnotherBuy = freeSlots == 0
-                    || (heldInventory && freeSlots <= 1);
+            boolean noCapacityForAnotherBuy = freeSlots == 0;
             long marketScanAge = System.currentTimeMillis() - lastMarketScanEpochMillis;
             if (noCapacityForAnotherBuy) {
                 buyCandidates = List.of();
@@ -820,14 +817,6 @@ public class SmartFlipperPlugin extends Plugin {
             return;
         }
         long budget = Math.min((long) inventoryGp.get(), maxGpPerTrade());
-        boolean heldSellInventory = pendingSellBook != null
-                && pendingSellBook.snapshot().stream().anyMatch(position -> position.slot() < 0);
-        long freeGeSlots = geGateway == null ? 0L : geGateway.getLastSnapshot().stream()
-                .filter(slot -> !slot.isOccupied() && slot.isAvailable()).count();
-        if (heldSellInventory && freeGeSlots <= 1) {
-            scanStatus = "Waiting for another GE slot before buying more inventory.";
-            return;
-        }
         FlipPlanBuilder.Plan selectedPlan = null;
         int coolingDownItems = 0;
         long now = System.currentTimeMillis();
