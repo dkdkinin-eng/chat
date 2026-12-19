@@ -1419,11 +1419,13 @@ public class SmartFlipperPlugin extends Plugin {
             }
         }
         if (selectedPlan == null) {
-            scanStatus = coolingDownItems > 0
-                    ? "No-fill cooldown active for " + coolingDownItems + " item(s); waiting for other fundable candidates"
-                    : found.isEmpty()
-                        ? "No profitable items in the current starter shortlist"
-                        : "Candidates found, but none fit the available GP and profit limits";
+            if (coolingDownItems > 0) {
+                scanStatus = "No-fill cooldown active for " + coolingDownItems
+                        + " item(s); waiting for other fundable candidates";
+            } else if (!found.isEmpty()) {
+                scanStatus = "Candidates found, but none fit the available GP and profit limits";
+            }
+            // When found is empty, retain the scanner's detailed rejection counts.
             return;
         }
 
