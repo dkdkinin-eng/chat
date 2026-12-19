@@ -4,6 +4,7 @@ import com.dkdkinin.smartflipper.market.OfferOwnershipReconciler;
 import com.dkdkinin.smartflipper.market.OfferPlacementVerifier;
 import com.dkdkinin.smartflipper.market.OwnedOfferLedger;
 import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.util.Global;
 import net.runelite.client.plugins.microbot.ScriptPauseController;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
@@ -16,6 +17,7 @@ import net.runelite.client.plugins.microbot.util.grandexchange.Rs2GrandExchange;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Guarded offer submission adapter. It is not scheduled or invoked by the
@@ -177,34 +179,38 @@ final class GrandExchangeOfferSubmitter {
                     + (actionError == null ? "" : " (" + actionError + ")"));
         }
 
-        long deadline = System.nanoTime()
-                + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(POST_SUBMIT_TIMEOUT_MILLIS);
-        while (System.nanoTime() < deadline) {
+        AtomicReference<PlacementResult> terminalResult = new AtomicReference<>();
+        Global.sleepUntil(() -> {
+            if (Thread.currentThread().isInterrupted() || !ScriptPauseController.awaitResume()) {
+                terminalResult.set(PlacementResult.failedAfterAction(
+                        "Interrupted or paused while confirming the new GE offer. Inspect the GE manually."));
+                return true;
+            }
             Optional<List<GrandExchangeReadOnlyGateway.SlotSnapshot>> afterOptional =
                     readOnlyGateway.snapshot();
-            if (afterOptional.isPresent()) {
-                OfferPlacementVerifier.Result verified = placementVerifier.verifyAndRegister(
-                        ownedOfferLedger,
-                        toPlacementObservations(before),
-                        toPlacementObservations(afterOptional.get()),
-                        itemId, side, quantity, price, targetSlot, System.currentTimeMillis());
-                if (verified.success()) {
-                    return new PlacementResult(true, verified.slot(), true, true,
-                            "Microbot confirmed submission and the exact offer appeared in the expected slot.");
-                }
-                if (verified.failure() != OfferPlacementVerifier.Failure.NO_NEW_OFFER
-                        && verified.failure() != OfferPlacementVerifier.Failure.INVALID_SNAPSHOT) {
-                    return PlacementResult.failedAfterAction("Offer not safely verified: " + verified.failure()
-                            + ". Inspect the GE manually; do not retry.");
-                }
+            if (!afterOptional.isPresent()) return false;
+            OfferPlacementVerifier.Result verified = placementVerifier.verifyAndRegister(
+                    ownedOfferLedger,
+                    toPlacementObservations(before),
+                    toPlacementObservations(afterOptional.get()),
+                    itemId, side, quantity, price, targetSlot, System.currentTimeMillis());
+            if (verified.success()) {
+                terminalResult.set(new PlacementResult(true, verified.slot(), true, true,
+                        "Microbot confirmed submission and the exact offer appeared in the expected slot."));
+                return true;
             }
-            try {
-                Thread.sleep(POST_SUBMIT_POLL_MILLIS);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                return PlacementResult.failedAfterAction("Interrupted while confirming the new GE offer. Inspect the GE manually.");
+            if (verified.failure() != OfferPlacementVerifier.Failure.NO_NEW_OFFER
+                    && verified.failure() != OfferPlacementVerifier.Failure.INVALID_SNAPSHOT) {
+                terminalResult.set(PlacementResult.failedAfterAction(
+                        "Offer not safely verified: " + verified.failure()
+                                + ". Inspect the GE manually; do not retry."));
+                return true;
             }
-        }
+            return false;
+        }, (int) POST_SUBMIT_TIMEOUT_MILLIS);
+
+        PlacementResult result = terminalResult.get();
+        if (result != null) return result;
         return PlacementResult.failedAfterAction("No matching new offer appeared within the confirmation window. Inspect the GE manually; do not retry blindly.");
     }
 
