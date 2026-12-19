@@ -223,10 +223,14 @@ final class GrandExchangeOfferSubmitter {
         }
 
         List<Integer> candidates = nativeSlots.orElse(List.of());
-        if (candidates.isEmpty()) {
-            // Mirror Microbot's BUY path: an empty slot exposes child 0 as
-            // its Buy button. Respect F2P/member slot counts and verify
-            // occupancy against the complete offer snapshot before selection.
+        int selected = firstUsableSlot(candidates, snapshot, preferredSlot);
+        if (selected >= 0) return selected;
+
+        // A non-empty native list can still be stale relative to the complete
+        // offer snapshot. For BUY, the request carries an explicit slot, so
+        // recover from the actual empty-slot Buy widgets instead of giving up
+        // merely because the native list contained unusable entries.
+        if (side == OwnedOfferLedger.Side.BUY) {
             Optional<List<Integer>> widgetSlots = Microbot.getClientThread().runOnClientThreadOptional(() -> {
                 int maxSlots = net.runelite.client.plugins.microbot.util.player.Rs2Player.isMember() ? 8 : 3;
                 List<Integer> slots = new ArrayList<>();
@@ -237,15 +241,18 @@ final class GrandExchangeOfferSubmitter {
                 return slots;
             });
             if (!widgetSlots.isPresent()) return -1;
-            candidates = widgetSlots.get();
+            return firstUsableSlot(widgetSlots.get(), snapshot, preferredSlot);
         }
 
-        // Microbot's SELL path picks the first available slot itself. Keep
-        // our predicted SELL slot identical for post-action verification.
-        if (side == OwnedOfferLedger.Side.SELL && !candidates.isEmpty()) {
-            candidates = candidates.subList(0, 1);
-        }
+        // SELL has no slot parameter in Microbot's processOffer path: it
+        // independently chooses the first native available slot. Never guess
+        // a different slot from the one that Microbot will actually use.
+        return -1;
+    }
 
+    private int firstUsableSlot(List<Integer> candidates,
+                                List<GrandExchangeReadOnlyGateway.SlotSnapshot> snapshot,
+                                int preferredSlot) {
         for (int selected : candidates) {
             if (preferredSlot >= 0 && selected != preferredSlot) continue;
             if (selected < 0 || selected >= snapshot.size()) continue;
