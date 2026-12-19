@@ -148,6 +148,11 @@ final class SmartFlipperScript extends StateMachineScript<SmartFlipperScript.Sta
                         .because("Market scan produced fresh results")
                         .goTo(State.PROCESSING_CANDIDATES),
                 Transition.<State>from(State.SCANNING_MARKET)
+                        .when(() -> plugin.isMarketScanComplete() && !plugin.isBankrollReady(),
+                                "marketScanComplete && !bankrollReady")
+                        .because("Return to bankroll preparation after a scan without usable candidates")
+                        .goTo(State.PREPARING_BANKROLL),
+                Transition.<State>from(State.SCANNING_MARKET)
                         .when(plugin::isMarketScanComplete, "marketScanComplete")
                         .because("Scan finished without new candidate data")
                         .goTo(State.OPENING_GE),
@@ -199,6 +204,11 @@ final class SmartFlipperScript extends StateMachineScript<SmartFlipperScript.Sta
                         .when(() -> !plugin.isSessionReady(), "!sessionReady")
                         .because("Recovery waits for a ready game session")
                         .goTo(State.WAITING_FOR_LOGIN),
+                Transition.<State>from(State.RECOVERY)
+                        .when(() -> !plugin.isExecutionPaused() && !plugin.isBankrollReady(),
+                                "!executionPaused && !bankrollReady")
+                        .because("Recovery completed; prepare bankroll before opening GE")
+                        .goTo(State.PREPARING_BANKROLL),
                 Transition.<State>from(State.RECOVERY)
                         .when(() -> !plugin.isExecutionPaused(), "!executionPaused")
                         .because("Recovery completed; restart normal workflow")
