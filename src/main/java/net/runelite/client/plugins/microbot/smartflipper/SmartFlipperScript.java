@@ -47,11 +47,11 @@ final class SmartFlipperScript extends StateMachineScript<SmartFlipperScript.Sta
     protected List<Transition<State>> defineTransitions() {
         return List.of(
                 Transition.<State>from(State.WAITING_FOR_LOGIN)
-                        .when(plugin::isExecutionPaused, "executionPaused")
+                        .when(() -> plugin.isSessionReady() && plugin.isExecutionPaused(), "sessionReady && executionPaused")
                         .because("Recovery must be resolved before normal trading")
                         .goTo(State.RECOVERY),
                 Transition.<State>from(State.WAITING_FOR_LOGIN)
-                        .when(plugin::isExecutionInProgress, "executionInProgress")
+                        .when(() -> plugin.isSessionReady() && plugin.isExecutionInProgress(), "sessionReady && executionInProgress")
                         .because("Resume monitoring an interrupted transaction worker")
                         .goTo(State.WAITING_FOR_TRADE),
                 Transition.<State>from(State.WAITING_FOR_LOGIN)
