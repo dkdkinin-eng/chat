@@ -378,6 +378,13 @@ public class SmartFlipperPlugin extends Plugin {
         final long budget = scanBudget;
         final boolean membersWorld = membersWorldSnapshot.get();
         final long scanSessionGeneration = sessionGeneration;
+        final WikiPriceClient scanPriceClient = priceClient;
+        final ScanHistoryWriter scanHistoryWriter = historyWriter;
+        if (scanPriceClient == null) {
+            marketScanCompleted = true;
+            scanStatus = "Market price client is unavailable";
+            return;
+        }
         marketScanCompleted = false;
         if (!marketScanInProgress.compareAndSet(false, true)) {
             marketScanCompleted = false;
@@ -388,7 +395,7 @@ public class SmartFlipperPlugin extends Plugin {
             scannerExecutor.submit(() -> {
                 try {
                     MarketScanner scanner = new MarketScanner(
-                            priceClient,
+                            scanPriceClient,
                             MAX_QUOTE_AGE_SECONDS,
                             MINIMUM_VOLUME_5M,
                             MINIMUM_RETURN_PERCENT,
@@ -403,9 +410,9 @@ public class SmartFlipperPlugin extends Plugin {
                     }
                     opportunities = found;
                     lastScanEpochMillis = System.currentTimeMillis();
-                    if (historyWriter != null) {
+                    if (scanHistoryWriter != null) {
                         try {
-                            historyWriter.record(found, lastScanEpochMillis);
+                            scanHistoryWriter.record(found, lastScanEpochMillis);
                         } catch (IOException historyFailure) {
                             log.warn("Could not save Smart Flipper scan history: {}", historyFailure.getMessage());
                         }
@@ -421,7 +428,9 @@ public class SmartFlipperPlugin extends Plugin {
                     scanStatus = "Market scan interrupted";
                 } catch (IOException | RuntimeException failure) {
                     opportunities = List.of();
-                    scanStatus = "Market data unavailable: " + failure.getMessage();
+                    if (scanSessionGeneration == sessionGeneration && sessionReady) {
+                        scanStatus = "Market data unavailable: " + failure.getMessage();
+                    }
                     log.warn("Smart Flipper market scan failed: {}", failure.getMessage());
                 } finally {
                     if (marketScanTaskGeneration == scanSessionGeneration) {
