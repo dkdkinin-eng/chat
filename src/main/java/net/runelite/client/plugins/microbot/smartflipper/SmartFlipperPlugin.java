@@ -310,6 +310,7 @@ public class SmartFlipperPlugin extends Plugin {
         if (!snapshot.isPresent()) {
             geSnapshotValid = false;
             geSlotStatus = gateway.getLastSnapshotDiagnostic();
+            log.warn("Smart Flipper GE snapshot unavailable: {}", geSlotStatus);
             return;
         }
         List<com.dkdkinin.smartflipper.market.OfferOwnershipReconciler.SlotObservation> observations =
@@ -333,6 +334,7 @@ public class SmartFlipperPlugin extends Plugin {
         if (!reconciled.validSnapshot()) {
             geSnapshotValid = false;
             geSlotStatus = "Snapshot rejected: " + gateway.getLastSnapshotDiagnostic();
+            log.warn("Smart Flipper GE snapshot rejected by ownership audit: {}", geSlotStatus);
             return;
         }
         long occupied = reconciled.slots().stream()
@@ -354,6 +356,7 @@ public class SmartFlipperPlugin extends Plugin {
         geSlotStatus = gateway.getLastSnapshotDiagnostic() + " | "
                 + occupied + " occupied, " + (8 - occupied) + " free"
                 + "; owned " + owned + ", foreign " + foreign + ", mismatch " + mismatched;
+        log.info("Smart Flipper GE slot audit: {}", geSlotStatus);
     }
 
     private int maxGpPerTrade() {
