@@ -221,6 +221,7 @@ public class SmartFlipperPlugin extends Plugin {
 
     boolean isSessionReady() { return sessionReady; }
     boolean isBankrollReady() { return bankrollReadyForWorkflow; }
+    boolean hasInventoryGpForScan() { return currentInventoryGp > 0; }
     boolean isGeReady() { return geReadyForWorkflow; }
     boolean isExecutionPaused() { return executionPaused; }
     boolean isExecutionInProgress() { return executionInProgress.get(); }
@@ -381,7 +382,8 @@ public class SmartFlipperPlugin extends Plugin {
                             MINIMUM_VOLUME_5M,
                             MINIMUM_RETURN_PERCENT,
                             status -> {
-                                if (!executionInProgress.get()) scanStatus = status;
+                                if (scanSessionGeneration == sessionGeneration && sessionReady
+                            && !executionInProgress.get()) scanStatus = status;
                             });
                     List<Opportunity> found = scanner.scan(budget, null, membersWorld);
                     if (scanSessionGeneration != sessionGeneration || !sessionReady) {
