@@ -1302,13 +1302,28 @@ public class SmartFlipperPlugin extends Plugin {
             if (executionExecutor == null || executionExecutor.isShutdown()) {
                 throw new IllegalStateException("Trade executor is not available");
             }
+            if (inProgressFlagPath == null) {
+                throw new IllegalStateException("Execution marker path is unavailable");
+            }
+            Path markerParent = inProgressFlagPath.getParent();
+            if (markerParent != null) Files.createDirectories(markerParent);
+            String marker = Instant.now() + "," + planToExecute.opportunity().itemId()
+                    + "," + planToExecute.opportunity().itemName();
+            Files.write(inProgressFlagPath, marker.getBytes(StandardCharsets.UTF_8),
+                    StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
+                    StandardOpenOption.WRITE);
             final long workerGeneration = sessionGeneration;
             executionWorkerGeneration = workerGeneration;
             executionExecutor.submit(() -> executePlan(planToExecute, executionBudget, workerGeneration));
             scanStatus = "Buy candidate queued: " + planToExecute.opportunity().itemName();
-        } catch (RuntimeException rejected) {
+        } catch (IOException | RuntimeException rejected) {
             executionInProgress.set(false);
             executionWorkerGeneration = -1L;
+            try {
+                if (inProgressFlagPath != null) Files.deleteIfExists(inProgressFlagPath);
+            } catch (IOException cleanupFailure) {
+                pauseExecution("Could not clear an unsubmitted trade marker: " + cleanupFailure.getMessage());
+            }
             scanStatus = "Could not queue automated trade: " + rejected.getMessage();
             log.error("Smart Flipper could not queue live execution", rejected);
         }
@@ -1318,18 +1333,14 @@ public class SmartFlipperPlugin extends Plugin {
         FlipExecutionCoordinator coordinator = executionCoordinator;
         ExecutionHistoryWriter executionHistory = executionHistoryWriter;
         try {
-            if (inProgressFlagPath == null) {
-                scanStatus = "Execution marker path is missing.";
+            if (Thread.currentThread().isInterrupted() || workerGeneration != sessionGeneration) {
+                pauseExecution("Trade worker was interrupted or belongs to an expired game session.");
                 return;
             }
-            Path markerParent = inProgressFlagPath.getParent();
-            if (markerParent != null) Files.createDirectories(markerParent);
-            String marker = Instant.now() + "," + selectedPlan.opportunity().itemId()
-                    + "," + selectedPlan.opportunity().itemName();
-            Files.write(inProgressFlagPath, marker.getBytes(StandardCharsets.UTF_8),
-                    StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
-                    StandardOpenOption.WRITE);
-
+            if (inProgressFlagPath == null || !Files.exists(inProgressFlagPath)) {
+                pauseExecution("Execution marker is missing; refusing to submit a buy offer.");
+                return;
+            }
             scanStatus = "Submitting buy offer: " + selectedPlan.opportunity().itemName();
             log.info("Smart Flipper submitting buy offer: item={} id={} quantity={} limitPrice={} budget={} GP",
                     selectedPlan.opportunity().itemName(), selectedPlan.opportunity().itemId(),
