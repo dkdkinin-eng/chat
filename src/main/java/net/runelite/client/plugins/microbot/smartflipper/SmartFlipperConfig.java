@@ -7,9 +7,7 @@ import net.runelite.client.config.ConfigItem;
 @ConfigGroup("smartflipper")
 public interface SmartFlipperConfig extends Config {
     enum CapitalMode {
-        LOW_GP("Low GP — starter accounts (<10k)"),
-        MEDIUM_GP("Medium GP — under 100k"),
-        HIGH_GP("High GP — 100k+");
+        PROGRESSIVE("Progressive — scales with available bankroll");
 
         private final String label;
         CapitalMode(String label) { this.label = label; }
@@ -19,14 +17,8 @@ public interface SmartFlipperConfig extends Config {
     @ConfigItem(
             keyName = "capitalMode",
             name = "Capital mode",
-            description = "Choose a simple bankroll profile: starter (<10k), medium (10k–99,999), or high (100k+).",
+            description = "Progressively scales trade sizing with the available bankroll.",
             position = 0)
-    default CapitalMode capitalMode() { return CapitalMode.LOW_GP; }
+    default CapitalMode capitalMode() { return CapitalMode.PROGRESSIVE; }
 
-    @ConfigItem(
-            keyName = "liveTradingEnabled",
-            name = "Enable live trading",
-            description = "Allow real GE offers. Enabled by default; turn off to test scanning and navigation without placing offers.",
-            position = 1)
-    default boolean liveTradingEnabled() { return true; }
 }
