@@ -45,9 +45,9 @@ final class StarterItemCatalog {
     private StarterItemCatalog() { }
 
     static Set<Integer> forMode(SmartFlipperConfig.CapitalMode mode) {
-        if (mode == SmartFlipperConfig.CapitalMode.HIGH_GP) return HIGH_GP;
-        if (mode == SmartFlipperConfig.CapitalMode.MEDIUM_GP) return MEDIUM_GP;
-        return LOW_GP;
+        // Progressive mode searches the full catalog; affordability and live
+        // market checks decide which items are usable at the current bankroll.
+        return HIGH_GP;
     }
 
     private static Set<Integer> immutableSet(Integer... ids) {
