@@ -368,10 +368,10 @@ public class SmartFlipperPlugin extends Plugin {
             scanStatus = "GP withdrawal failed; bank left open for inspection";
             return false;
         }
-        Optional<Integer> after = Microbot.getClientThread()
-                .runOnClientThreadOptional(() -> Rs2Inventory.itemQuantity(995));
-        if (!after.isPresent() || after.get() < currentInventoryGp + withdrawAmount) {
-            scanStatus = "GP withdrawal could not be verified; bank left open for inspection";
+        Optional<Integer> after = waitForInventoryGp(
+                currentInventoryGp + withdrawAmount, 2_500L);
+        if (!after.isPresent()) {
+            scanStatus = "Waiting for GP withdrawal to appear in inventory";
             return false;
         }
         currentInventoryGp = after.get();
@@ -385,6 +385,29 @@ public class SmartFlipperPlugin extends Plugin {
         geOverviewSinceMillis = 0;
         scanStatus = "Bankroll ready: " + currentInventoryGp + " GP";
         return true;
+    }
+
+    /**
+     * Bank withdrawal helpers can return after the input action, before the
+     * inventory container has refreshed. Wait for the actual GP balance before
+     * deciding that the withdrawal failed or allowing another attempt.
+     */
+    private Optional<Integer> waitForInventoryGp(long minimumGp, long timeoutMillis) {
+        long deadline = System.nanoTime()
+                + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        while (System.nanoTime() < deadline) {
+            if (Microbot.getClientThread() == null) return Optional.empty();
+            Optional<Integer> balance = Microbot.getClientThread()
+                    .runOnClientThreadOptional(() -> Rs2Inventory.itemQuantity(995));
+            if (balance.isPresent() && balance.get() >= minimumGp) return balance;
+            try {
+                Thread.sleep(100L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return Optional.empty();
+            }
+        }
+        return Optional.empty();
     }
 
     /**
