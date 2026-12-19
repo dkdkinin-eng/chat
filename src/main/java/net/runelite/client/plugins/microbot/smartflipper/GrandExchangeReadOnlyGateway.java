@@ -40,7 +40,14 @@ final class GrandExchangeReadOnlyGateway {
             return Optional.empty();
         }
         lastSnapshotDiagnostic = "Reading GE slots";
-        Optional<List<SlotSnapshot>> result = Microbot.getClientThread().runOnClientThreadOptional(this::readOnClientThread);
+        Optional<List<SlotSnapshot>> result;
+        try {
+            result = Microbot.getClientThread().runOnClientThreadOptional(this::readOnClientThread);
+        } catch (RuntimeException failure) {
+            lastSnapshotDiagnostic = "Client GE snapshot threw "
+                    + failure.getClass().getSimpleName() + ": " + failure.getMessage();
+            return Optional.empty();
+        }
         if (result.isPresent()) {
             lastSnapshot = result.get();
             lastSnapshotEpochMillis = System.currentTimeMillis();
@@ -69,13 +76,23 @@ final class GrandExchangeReadOnlyGateway {
             return null;
         }
 
+        // Slot occupancy comes from the client offer array. Microbot's helper
+        // for available slots is a separate UI/game-state query; if it fails,
+        // it must not invalidate an otherwise complete eight-slot snapshot.
         java.util.Set<Integer> nativeAvailable = new java.util.HashSet<>();
-        net.runelite.client.plugins.microbot.util.grandexchange.GrandExchangeSlots[] availableSlots =
-                net.runelite.client.plugins.microbot.util.grandexchange.Rs2GrandExchange.getAvailableSlots();
-        if (availableSlots != null) {
-            for (net.runelite.client.plugins.microbot.util.grandexchange.GrandExchangeSlots available : availableSlots) {
-                if (available != null) nativeAvailable.add(available.ordinal());
+        String availabilityDiagnostic = "native availability unavailable";
+        try {
+            net.runelite.client.plugins.microbot.util.grandexchange.GrandExchangeSlots[] availableSlots =
+                    net.runelite.client.plugins.microbot.util.grandexchange.Rs2GrandExchange.getAvailableSlots();
+            if (availableSlots != null) {
+                for (net.runelite.client.plugins.microbot.util.grandexchange.GrandExchangeSlots available : availableSlots) {
+                    if (available != null) nativeAvailable.add(available.ordinal());
+                }
+                availabilityDiagnostic = "native available slots=" + nativeAvailable;
             }
+        } catch (RuntimeException availabilityFailure) {
+            availabilityDiagnostic = "native availability read failed: "
+                    + availabilityFailure.getClass().getSimpleName() + ": " + availabilityFailure.getMessage();
         }
 
         List<SlotSnapshot> result = new ArrayList<>(SLOT_COUNT);
@@ -138,7 +155,7 @@ final class GrandExchangeReadOnlyGateway {
             summary.append(slot.slot).append(':');
             summary.append(slot.occupied ? slot.state + "#" + slot.itemId : "EMPTY");
         }
-        lastSnapshotDiagnostic = summary.toString();
+        lastSnapshotDiagnostic = summary + " | " + availabilityDiagnostic;
         return Collections.unmodifiableList(result);
     }
 
