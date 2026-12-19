@@ -23,13 +23,13 @@ public class SmartFlipperOverlay extends OverlayPanel {
         super(plugin);
         this.plugin = plugin;
         this.config = config;
-        setPosition(OverlayPosition.TOP_LEFT);
+        setPosition(OverlayPosition.BOTTOM_LEFT);
     }
 
     @Override
     public Dimension render(Graphics2D graphics) {
         panelComponent.getChildren().clear();
-        panelComponent.setPreferredSize(new Dimension(225, 0));
+        panelComponent.setPreferredSize(new Dimension(285, 0));
         panelComponent.getChildren().add(TitleComponent.builder()
                 .text("SMART FLIPPER")
                 .color(ACCENT)
@@ -42,15 +42,23 @@ public class SmartFlipperOverlay extends OverlayPanel {
                 .left("Mode")
                 .right(config.capitalMode().toString())
                 .build());
+        panelComponent.getChildren().add(LineComponent.builder()
+                .left("GE slots")
+                .right(plugin.getGeSlotStatus())
+                .build());
 
         List<Opportunity> candidates = plugin.getOpportunities();
-        int shown = Math.min(3, candidates.size());
+        int shown = Math.min(5, candidates.size());
         for (int i = 0; i < shown; i++) {
             Opportunity item = candidates.get(i);
             panelComponent.getChildren().add(LineComponent.builder()
                     .left(item.itemName())
                     .right(String.format(Locale.ENGLISH, "+%,d gp", item.estimatedNetProfitPerItem()))
                     .rightColor(ACCENT)
+                    .build());
+            panelComponent.getChildren().add(LineComponent.builder()
+                    .left(String.format(Locale.ENGLISH, "Buy %,d  Sell %,d",
+                            item.estimatedBuyPrice(), item.estimatedSellPrice()))
                     .build());
         }
         if (candidates.isEmpty() && plugin.getLastScanEpochMillis() > 0) {
