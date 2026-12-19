@@ -48,8 +48,8 @@ public class SmartFlipperPlugin extends Plugin {
     // Internal policy values are constants, not Config methods. RuneLite's
     // Config proxy only supports registered @ConfigItem methods.
     private static final int MAX_QUOTE_AGE_SECONDS = 180;
-    private static final int MINIMUM_VOLUME_5M = 1;
-    private static final double MINIMUM_RETURN_PERCENT = 1.0;
+    private static final int MINIMUM_VOLUME_5M = 10;
+    private static final double MINIMUM_RETURN_PERCENT = 0.1;
     private static final int SCAN_INTERVAL_SECONDS = 15;
     // Starter accounts need to be allowed to trade low-value items; the ROI,
     // liquidity and fresh-quote checks remain the primary quality filters.
@@ -651,13 +651,9 @@ public class SmartFlipperPlugin extends Plugin {
             // can produce more total GP in the same order.
             FlipPlanBuilder.Plan candidate = plan.get();
             if (selectedPlan == null
-                    || candidate.estimatedTotalNetProfit() > selectedPlan.estimatedTotalNetProfit()
-                    || (candidate.estimatedTotalNetProfit() == selectedPlan.estimatedTotalNetProfit()
-                        && candidate.opportunity().volume5m() > selectedPlan.opportunity().volume5m())
-                    || (candidate.estimatedTotalNetProfit() == selectedPlan.estimatedTotalNetProfit()
-                        && candidate.opportunity().volume5m() == selectedPlan.opportunity().volume5m()
-                        && candidate.opportunity().estimatedReturnPercent()
-                            > selectedPlan.opportunity().estimatedReturnPercent())) {
+                    || candidateScore(candidate) > candidateScore(selectedPlan)
+                    || (candidateScore(candidate) == candidateScore(selectedPlan)
+                        && candidate.estimatedTotalNetProfit() > selectedPlan.estimatedTotalNetProfit())) {
                 selectedPlan = candidate;
             }
         }
@@ -752,6 +748,18 @@ public class SmartFlipperPlugin extends Plugin {
         } finally {
             executionInProgress.set(false);
         }
+    }
+
+    /**
+     * Balance expected profit against near-term two-sided liquidity. A high
+     * margin with almost no recent trading should lose to a slightly smaller,
+     * much more active market. The square-root weighting avoids volume alone
+     * overwhelming the actual GP return.
+     */
+    private static double candidateScore(FlipPlanBuilder.Plan plan) {
+        double liquidity = Math.sqrt(Math.max(1L,
+                Math.min(1_000_000L, plan.opportunity().volume5m())));
+        return plan.estimatedTotalNetProfit() * liquidity;
     }
 
     private void pauseExecution(String reason) {
