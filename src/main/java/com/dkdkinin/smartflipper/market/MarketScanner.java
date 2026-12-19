@@ -58,6 +58,17 @@ public final class MarketScanner {
      */
     public List<Opportunity> scan(long maximumUnitBudget, Set<Integer> allowedItemIds)
             throws IOException, InterruptedException {
+        return scan(maximumUnitBudget, allowedItemIds, true);
+    }
+
+    /**
+     * Discover across the complete mapped market while excluding members-only
+     * items on free worlds. A non-null whitelist remains available for tests
+     * and deliberately restricted scans.
+     */
+    public List<Opportunity> scan(long maximumUnitBudget, Set<Integer> allowedItemIds,
+                                 boolean membersWorld)
+            throws IOException, InterruptedException {
         if (maximumUnitBudget <= 0) {
             throw new IllegalArgumentException("maximumUnitBudget must be positive");
         }
@@ -139,6 +150,8 @@ public final class MarketScanner {
             eligibleItems++;
             int id = item.get("id").getAsInt();
             if (!isAllowedItem(id, allowedItemIds)) continue;
+            if (!membersWorld && item.has("members") && !item.get("members").isJsonNull()
+                    && item.get("members").getAsBoolean()) continue;
             shortlistedItems++;
             PriceSnapshot price = prices.get(id);
             if (price == null) continue;
