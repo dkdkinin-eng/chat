@@ -446,51 +446,6 @@ final class FlipExecutionCoordinator {
                 "Sell repriced to " + nextPrice + " GP; remaining items are resting in the GE.");
     }
 
-    private BatchResult runSellBatch(OfferLifecycle lifecycle, String itemName, int itemId,
-                                     long quantity, long price, int waitSeconds) {
-        if (stopRequested.get()) {
-            return BatchResult.stopped("Shutdown requested before sell offer placement; items remain in inventory.");
-        }
-        if (quantity <= 0 || quantity > Integer.MAX_VALUE || price <= 0 || price > Integer.MAX_VALUE) {
-            return BatchResult.failed("Sell quantity or price is outside Microbot's supported range.");
-        }
-        if (!awaitResumeOrStop()) {
-            return BatchResult.stopped("Paused or shutting down before sell offer placement; items remain in inventory.");
-        }
-        GrandExchangeOfferSubmitter.PlacementResult placement = submitter.placeSell(
-                itemName, itemId, (int) quantity, (int) price);
-        if (!placement.isConfirmed()) return BatchResult.failed(placement.getMessage());
-        if (!lifecycle.startSell(placement.getSlot(), nextTimestamp(lifecycle))) {
-            return BatchResult.failed("Could not register the sell offer in the lifecycle.");
-        }
-        if (!waitForOfferFillOrTimeout(placement.getSlot(), itemId, true,
-                quantity, waitSeconds)) {
-            return BatchResult.failed("Sell offer identity changed or monitoring was interrupted; inspect the GE.");
-        }
-        if (!lifecycle.requestSellCancel(nextTimestamp(lifecycle))) {
-            return BatchResult.failed("Could not transition sell offer to cancellation.");
-        }
-
-        if (!awaitResumeOrStop()) {
-            return BatchResult.stopped("Paused or shutting down before sell collection; offer remains tracked.");
-        }
-        GrandExchangeOwnedOfferController.Result collection = controller.cancelAndCollect(
-                placement.getSlot(), itemId,
-                com.dkdkinin.smartflipper.market.OwnedOfferLedger.Side.SELL);
-        if (!collection.isSuccess()) return BatchResult.failed(collection.getMessage());
-
-        if (!lifecycle.confirmSellCancelled(placement.getSlot(), 0, true,
-                collection.getFilledQuantity(), collection.getTransactedGp(),
-                collection.getItemQuantityDelta(), nextTimestamp(lifecycle))) {
-            return BatchResult.failed("Final sell fill or returned inventory did not reconcile.");
-        }
-        if (!lifecycle.confirmSellCollected(collection.getItemQuantityDelta(),
-                collection.getGpDelta(), nextTimestamp(lifecycle))) {
-            return BatchResult.failed("Collected net GP or residual inventory did not reconcile.");
-        }
-        return new BatchResult(true, false, "Sell batch collected.");
-    }
-
     private Opportunity freshOpportunity(int itemId) {
         try {
             boolean membersWorld = Microbot.getClient() != null
@@ -590,26 +545,6 @@ final class FlipExecutionCoordinator {
         return new ExecutionResult(Status.INVENTORY_HELD, lifecycle.buyFilled(),
                 lifecycle.sellFilled(), spent, lifecycle.sellReceivedGp(),
                 lifecycle.remainingInventory(), message);
-    }
-
-    private static final class BatchResult {
-        private final boolean success;
-        private final boolean stopped;
-        private final String message;
-
-        private BatchResult(boolean success, boolean stopped, String message) {
-            this.success = success;
-            this.stopped = stopped;
-            this.message = message;
-        }
-
-        private static BatchResult failed(String message) {
-            return new BatchResult(false, false, message);
-        }
-
-        private static BatchResult stopped(String message) {
-            return new BatchResult(false, true, message);
-        }
     }
 
     static final class SellMaintenanceResult {
