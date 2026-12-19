@@ -30,7 +30,7 @@ import java.util.concurrent.TimeUnit;
 
 @PluginDescriptor(
         name = "Smart Flipper",
-        description = "Ranks OSRS Grand Exchange opportunities; guarded live trading is optional and disabled by default.",
+        description = "Ranks OSRS Grand Exchange opportunities and can place guarded live trades.",
         tags = {"grand exchange", "flipping", "market", "prices"},
         authors = {"dkdkinin-eng"},
         version = "0.1.0",
@@ -40,6 +40,14 @@ import java.util.concurrent.TimeUnit;
 public class SmartFlipperPlugin extends Plugin {
     private static final org.slf4j.Logger log =
             org.slf4j.LoggerFactory.getLogger(SmartFlipperPlugin.class);
+
+    // Internal policy values are constants, not Config methods. RuneLite's
+    // Config proxy only supports registered @ConfigItem methods.
+    private static final int MAX_QUOTE_AGE_SECONDS = 180;
+    private static final int MINIMUM_VOLUME_5M = 25;
+    private static final double MINIMUM_RETURN_PERCENT = 1.0;
+    private static final int SCAN_INTERVAL_SECONDS = 60;
+    private static final int MINIMUM_NET_PROFIT_PER_ITEM = 10;
 
     @Inject
     private SmartFlipperConfig config;
@@ -100,8 +108,8 @@ public class SmartFlipperPlugin extends Plugin {
         offerSubmitter = new GrandExchangeOfferSubmitter(geGateway, ownedOfferLedger);
         offerController = new GrandExchangeOwnedOfferController(geGateway, ownedOfferLedger);
         executionCoordinator = new FlipExecutionCoordinator(geGateway, offerSubmitter,
-                offerController, priceClient, config.maxQuoteAgeSeconds(),
-                config.minimumVolume5m(), config.minimumReturnPercent(), 2.0);
+                offerController, priceClient, MAX_QUOTE_AGE_SECONDS,
+                MINIMUM_VOLUME_5M, MINIMUM_RETURN_PERCENT, 2.0);
         scannerExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread thread = new Thread(r, "SmartFlipper-MarketScanner");
             thread.setDaemon(true);
@@ -111,7 +119,7 @@ public class SmartFlipperPlugin extends Plugin {
         if (executionPaused) {
             log.warn("Live trading paused: recovery flag exists at {}", recoveryFlagPath);
         }
-        log.info("Smart Flipper started. Live trading is opt-in and disabled by default.");
+        log.info("Smart Flipper started. Live trading is enabled by default; disable it to test without placing offers.");
     }
 
     private void scheduleScanner() {
@@ -123,7 +131,7 @@ public class SmartFlipperPlugin extends Plugin {
     }
 
     private void scanSafely() {
-        if (config == null || !config.scanEnabled()) {
+        if (config == null || !true) {
             opportunities = List.of();
             scanStatus = "Scanner paused in settings";
             return;
@@ -134,7 +142,7 @@ public class SmartFlipperPlugin extends Plugin {
             }
 
             long now = System.currentTimeMillis();
-            long scanIntervalMillis = Math.max(15, config.scanIntervalSeconds()) * 1000L;
+            long scanIntervalMillis = Math.max(15, SCAN_INTERVAL_SECONDS) * 1000L;
             if (lastMarketScanEpochMillis > 0
                     && now - lastMarketScanEpochMillis < scanIntervalMillis) {
                 return;
@@ -150,7 +158,7 @@ public class SmartFlipperPlugin extends Plugin {
             List<Opportunity> found = scanner.scan();
             opportunities = found;
             lastScanEpochMillis = System.currentTimeMillis();
-            if (config.recordScanHistory() && historyWriter != null) {
+            if (true && historyWriter != null) {
                 try {
                     historyWriter.record(found, lastScanEpochMillis);
                 } catch (IOException historyFailure) {
@@ -275,6 +283,15 @@ public class SmartFlipperPlugin extends Plugin {
                 + " free; owned " + owned + ", foreign " + foreign + ", mismatch " + mismatched;
     }
 
+    private int maxGpPerTrade() {
+        switch (config.capitalMode()) {
+            case MEDIUM_GP: return 99_999;
+            case HIGH_GP: return Integer.MAX_VALUE;
+            case LOW_GP:
+            default: return 9_999;
+        }
+    }
+
     private void maybeExecute(List<Opportunity> found) {
         FlipExecutionCoordinator coordinator = executionCoordinator;
         ExecutionHistoryWriter executionHistory = executionHistoryWriter;
@@ -306,11 +323,11 @@ public class SmartFlipperPlugin extends Plugin {
             scanStatus = "Live trading: no GP available in inventory.";
             return;
         }
-        long budget = Math.min((long) inventoryGp.get(), config.maxGpPerTrade());
+        long budget = Math.min((long) inventoryGp.get(), maxGpPerTrade());
         FlipPlanBuilder.Plan selectedPlan = null;
         for (Opportunity opportunity : found) {
             Optional<FlipPlanBuilder.Plan> plan = FlipPlanBuilder.build(
-                    opportunity, budget, config.minimumNetProfitPerItem());
+                    opportunity, budget, MINIMUM_NET_PROFIT_PER_ITEM);
             if (plan.isPresent()) {
                 selectedPlan = plan.get();
                 break;
