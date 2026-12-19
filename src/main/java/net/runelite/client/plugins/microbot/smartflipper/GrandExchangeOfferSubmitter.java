@@ -205,25 +205,44 @@ final class GrandExchangeOfferSubmitter {
 
     private int selectAvailableSlot(List<GrandExchangeReadOnlyGateway.SlotSnapshot> snapshot,
                                     int preferredSlot, OwnedOfferLedger.Side side) {
-        Optional<List<Integer>> nativeSlots = Microbot.getClientThread().runOnClientThreadOptional(() -> {
-            GrandExchangeSlots[] available = Rs2GrandExchange.getAvailableSlots();
-            List<Integer> slots = new ArrayList<>();
-            if (available != null) {
-                for (GrandExchangeSlots slot : available) {
-                    if (slot != null) slots.add(slot.ordinal());
+        Optional<List<Integer>> nativeSlots = Optional.empty();
+        try {
+            nativeSlots = Microbot.getClientThread().runOnClientThreadOptional(() -> {
+                GrandExchangeSlots[] available = Rs2GrandExchange.getAvailableSlots();
+                List<Integer> slots = new ArrayList<>();
+                if (available != null) {
+                    for (GrandExchangeSlots slot : available) {
+                        if (slot != null) slots.add(slot.ordinal());
+                    }
                 }
-            }
-            return slots;
-        });
-        if (!nativeSlots.isPresent() || nativeSlots.get().isEmpty()) return -1;
+                return slots;
+            });
+        } catch (RuntimeException failure) {
+            // Fall through to the slot-widget check below. A failure in the
+            // convenience helper must not hide a visibly empty GE buy button.
+        }
 
-        // Microbot's BUY path accepts an explicit slot, so any confirmed free
-        // slot can be selected. Its SELL path does not use request.slot: it
-        // internally calls getAvailableSlot(), which always picks the FIRST
-        // native free slot. Keep our predicted SELL slot identical to that
-        // behavior; never skip it and accidentally verify a different slot.
-        List<Integer> candidates = nativeSlots.get();
-        if (side == OwnedOfferLedger.Side.SELL) {
+        List<Integer> candidates = nativeSlots.orElse(List.of());
+        if (candidates.isEmpty()) {
+            // Mirror Microbot's BUY path: an empty slot exposes child 0 as
+            // its Buy button. Respect F2P/member slot counts and verify
+            // occupancy against the complete offer snapshot before selection.
+            Optional<List<Integer>> widgetSlots = Microbot.getClientThread().runOnClientThreadOptional(() -> {
+                int maxSlots = net.runelite.client.plugins.microbot.util.player.Rs2Player.isMember() ? 8 : 3;
+                List<Integer> slots = new ArrayList<>();
+                for (int slot = 0; slot < maxSlots; slot++) {
+                    Widget slotWidget = Rs2Widget.getWidget(InterfaceID.GE_OFFERS, 7 + slot);
+                    if (slotWidget != null && slotWidget.getChild(0) != null) slots.add(slot);
+                }
+                return slots;
+            });
+            if (!widgetSlots.isPresent()) return -1;
+            candidates = widgetSlots.get();
+        }
+
+        // Microbot's SELL path picks the first available slot itself. Keep
+        // our predicted SELL slot identical for post-action verification.
+        if (side == OwnedOfferLedger.Side.SELL && !candidates.isEmpty()) {
             candidates = candidates.subList(0, 1);
         }
 
