@@ -326,7 +326,10 @@ public class SmartFlipperPlugin extends Plugin {
         if (Rs2Bank.getBankLiveEpoch() <= 0) {
             // A missing bank-container snapshot must not trap a starter account
             // in a bank/GE loop when it already has usable inventory GP.
-            Rs2Bank.closeBank();
+            if (!Rs2Bank.closeBank()) {
+                scanStatus = "Bank contents unavailable; waiting for bank to close";
+                return false;
+            }
             lastBankWalkAttemptMillis = 0;
             if (currentInventoryGp > 0) {
                 bankrollCheckComplete = true;
@@ -343,7 +346,10 @@ public class SmartFlipperPlugin extends Plugin {
         long amountNeeded = Math.max(0L, targetFloat - currentInventoryGp);
         int withdrawAmount = (int) Math.min((long) bankGp, Math.min(amountNeeded, Integer.MAX_VALUE));
         if (withdrawAmount <= 0) {
-            Rs2Bank.closeBank();
+            if (!Rs2Bank.closeBank()) {
+                scanStatus = "Bank empty; waiting for bank to close";
+                return false;
+            }
             reachedGrandExchange = false;
             bankrollCheckComplete = true;
             scanStatus = currentInventoryGp > 0
@@ -367,11 +373,11 @@ public class SmartFlipperPlugin extends Plugin {
             return false;
         }
         currentInventoryGp = after.get();
-        bankrollCheckComplete = true;
         if (!Rs2Bank.closeBank()) {
             scanStatus = "GP withdrawn, but bank did not close; waiting";
             return false;
         }
+        bankrollCheckComplete = true;
         reachedGrandExchange = false;
         lastWalkAttemptMillis = 0;
         geOverviewSinceMillis = 0;
