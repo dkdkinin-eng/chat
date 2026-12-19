@@ -119,6 +119,7 @@ public class SmartFlipperPlugin extends Plugin {
     private volatile long lastBankWalkAttemptMillis;
     private volatile long lastBankOpenAttemptMillis;
     private volatile long lastBankModeAttemptMillis;
+    private volatile long bankOpenedAtMillis;
     private volatile long lastPinAttemptMillis;
     private volatile long pendingBankWithdrawalStartGp;
     private volatile long pendingBankWithdrawalTargetGp;
@@ -279,6 +280,7 @@ public class SmartFlipperPlugin extends Plugin {
         lastBankWalkAttemptMillis = 0;
         lastBankOpenAttemptMillis = 0;
         lastBankModeAttemptMillis = 0;
+        bankOpenedAtMillis = 0;
         lastPinAttemptMillis = 0;
         geSnapshotValid = false;
         lastGeAuditEpochMillis = 0;
@@ -618,6 +620,7 @@ public class SmartFlipperPlugin extends Plugin {
                             + markerFailure.getMessage());
                     return false;
                 }
+                bankOpenedAtMillis = 0;
                 pendingBankWithdrawalStartGp = 0;
                 pendingBankWithdrawalTargetGp = 0;
                 pendingBankWithdrawalStartedAtMillis = 0;
@@ -716,6 +719,7 @@ public class SmartFlipperPlugin extends Plugin {
         }
 
         if (!ui.bankOpen) {
+            bankOpenedAtMillis = 0;
             if (now - lastBankOpenAttemptMillis < 3_000L) {
                 scanStatus = "Waiting for bank interface confirmation";
                 return false;
@@ -730,28 +734,36 @@ public class SmartFlipperPlugin extends Plugin {
                 return currentInventoryGp > 0;
             }
             lastBankOpenAttemptMillis = 0;
+            bankOpenedAtMillis = now;
             scanStatus = "Bank opened; waiting for live bank snapshot";
             return false;
         }
 
+        if (bankOpenedAtMillis == 0) bankOpenedAtMillis = now;
         if (ui.bankLiveEpoch <= 0) {
-            // A missing bank-container snapshot must not trap a starter account
-            // in a bank/GE loop when it already has usable inventory GP.
+            if (now - bankOpenedAtMillis < 5_000L) {
+                scanStatus = "Waiting for live bank contents";
+                return false;
+            }
+            // An unavailable bank container must not trap a starter account
+            // in an endless close/reopen loop.
             if (!Rs2Bank.closeBank()) {
                 scanStatus = "Bank contents unavailable; waiting for bank to close";
                 return false;
             }
+            bankOpenedAtMillis = 0;
             lastBankWalkAttemptMillis = 0;
+            bankrollCheckComplete = true;
             if (currentInventoryGp > 0) {
-                bankrollCheckComplete = true;
                 reachedGrandExchange = false;
                 scanStatus = "Bank contents unavailable; using inventory GP: "
                         + currentInventoryGp;
                 return true;
             }
-            scanStatus = "Waiting for live bank contents";
+            scanStatus = "Bank contents unavailable; manual bank check required";
             return false;
         }
+        bankOpenedAtMillis = 0;
 
         int bankGp = ui.bankGp;
         long amountNeeded = Math.max(0L, targetFloat - currentInventoryGp);
@@ -761,6 +773,7 @@ public class SmartFlipperPlugin extends Plugin {
                 scanStatus = "Bank empty; waiting for bank to close";
                 return false;
             }
+            bankOpenedAtMillis = 0;
             reachedGrandExchange = false;
             bankrollCheckComplete = true;
             scanStatus = currentInventoryGp > 0
@@ -1646,6 +1659,7 @@ public class SmartFlipperPlugin extends Plugin {
         pendingBankWithdrawalStartGp = 0;
         pendingBankWithdrawalTargetGp = 0;
         pendingBankWithdrawalStartedAtMillis = 0;
+        bankOpenedAtMillis = 0;
         bankWithdrawalFlagPath = null;
         loggedInSinceMillis = 0;
         bankrollCheckComplete = false;
