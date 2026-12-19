@@ -278,7 +278,7 @@ public final class SmartFlipperScript extends StateMachineScript<SmartFlipperScr
         plugin.setWorkflowStatus("Waiting for login");
         mainScheduledFuture = scheduledExecutorService.scheduleWithFixedDelay(() -> {
             try {
-                step();
+                if (!step()) return;
             } catch (Exception error) {
                 Microbot.log("Smart Flipper state-machine tick failed: " + error.getMessage(), java.util.logging.Level.SEVERE, error);
                 plugin.recordWorkflowError("TICK", error);
