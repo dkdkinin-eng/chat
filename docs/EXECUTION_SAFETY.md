@@ -16,11 +16,11 @@ Current integration:
 - State guards are read-only. Game actions and state changes happen in `onState` delegates.
 - The script deliberately runs while logged out so it can observe login/world-hop states, but the Microbot base guard still runs before each state-machine tick. `GameStateChanged` and `GameTick` events update session readiness on the client thread; no workflow action is allowed until the logged-in player and world location are ready.
 - Market HTTP work is isolated on the market executor. It never reads widgets, inventory, player location, or GE slots.
-- Ordinary walking uses `Rs2Walker.walkStep` from the state loop. If that reports an unreachable route, a separate navigation worker uses Microbot's full route helper, which supports longer routes and transports. The state loop remains free to scan market data.
+- Ordinary walking uses `Rs2Walker.walkStep` from the state loop. If that reports an unreachable route, a separate navigation worker uses Microbot's full route helper, which supports longer routes and transports. A single navigation lock serializes bank and GE movement; the state loop remains free to scan market data.
 - NPC discovery uses Microbot's singleton Queryable cache. RuneLite player, world, GE offer, and widget reads are performed on the client thread.
 - GE offer placement, fill monitoring, cancellation, and collection run on one serialized trade worker. The worker uses explicit `OfferLifecycle` transitions and exact slot ownership checks; the top-level state machine never competes with it for GE UI access.
 - State waits use Microbot `Global.sleepUntil`; short retry pacing uses `Global.sleep`. Production source must not introduce raw `Thread.sleep` polling.
-- Startup and shutdown create/cancel the script and worker executors. No game interaction is run synchronously from plugin startup.
+- Startup and shutdown create/cancel the script and worker executors. Shutdown is non-blocking; queued tasks are cancelled, while active workers retain their busy state until their own `finally` blocks finish. Buy intent is persisted before a trade task is queued, so a restart cannot silently lose an accepted or potentially accepted action. No game interaction is run synchronously from plugin startup.
 
 The state machine can be inspected through Microbot's agent-server endpoint: `/statemachine/SmartFlipperScript`.
 
