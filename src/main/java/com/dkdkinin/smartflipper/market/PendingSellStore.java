@@ -35,12 +35,21 @@ public final class PendingSellStore {
             if (positions == null) throw new IOException("Pending sell file contains null state.");
             Set<Integer> slots = new HashSet<>();
             Set<Integer> items = new HashSet<>();
+            List<PendingSellPosition> validated = new ArrayList<>(positions.size());
             for (PendingSellPosition position : positions) {
                 if (position == null || !slots.add(position.slot()) || !items.add(position.itemId())) {
                     throw new IOException("Pending sell file contains duplicate or invalid positions.");
                 }
+                // Gson can populate fields without invoking constructors; rebuild
+                // each record so all invariants are checked on disk recovery.
+                validated.add(new PendingSellPosition(position.slot(), position.itemId(),
+                        position.itemName(), position.remainingQuantity(),
+                        position.originalBoughtQuantity(), position.totalBuyCostGp(),
+                        position.actualBuyCostPerItem(), position.currentSellPrice(),
+                        position.sellPlacedAtMillis(), position.cumulativeSoldQuantity(),
+                        position.cumulativeNetProceedsGp()));
             }
-            return new ArrayList<>(positions);
+            return validated;
         } catch (JsonParseException | IllegalArgumentException malformed) {
             throw new IOException("Pending sell state is malformed; refusing to guess ownership.", malformed);
         }
