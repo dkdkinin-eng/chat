@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit;
  * state-machine thread; neither may compete with the state machine for GE UI
  * ownership.
  */
-final class SmartFlipperScript extends StateMachineScript<SmartFlipperScript.State> {
+public final class SmartFlipperScript extends StateMachineScript<SmartFlipperScript.State> {
     private static final long LOOP_DELAY_MILLIS = 600L;
     private SmartFlipperPlugin plugin;
 
