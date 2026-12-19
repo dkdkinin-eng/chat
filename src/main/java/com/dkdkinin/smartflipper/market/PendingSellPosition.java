@@ -35,7 +35,12 @@ public final class PendingSellPosition {
                 || reconciledQuantity != originalBoughtQuantity) {
             throw new IllegalArgumentException("remaining and sold quantities must reconcile to original buy");
         }
+        long expectedUnitCost = totalBuyCostGp > 0 && originalBoughtQuantity > 0
+                ? totalBuyCostGp / originalBoughtQuantity
+                    + (totalBuyCostGp % originalBoughtQuantity == 0 ? 0 : 1)
+                : 0;
         if (totalBuyCostGp <= 0 || actualBuyCostPerItem <= 0
+                || actualBuyCostPerItem != expectedUnitCost
                 || currentSellPrice < 0 || sellPlacedAtMillis < 0
                 || cumulativeSoldQuantity < 0 || cumulativeNetProceedsGp < 0
                 || (slot == -1 && currentSellPrice != 0)
