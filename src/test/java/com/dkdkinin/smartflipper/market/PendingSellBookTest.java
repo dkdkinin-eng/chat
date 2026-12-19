@@ -32,6 +32,11 @@ class PendingSellBookTest {
         assertEquals(75, book.getByItemId(882).remainingQuantity());
         assertEquals(25, book.getByItemId(882).cumulativeSoldQuantity());
         assertEquals(240, book.getByItemId(882).cumulativeNetProceedsGp());
+        PendingSellPosition secondReprice = repriced.reoffer(2, 8, 80_000, 25, 190);
+        assertTrue(book.replace(882, secondReprice));
+        assertEquals(50, book.getByItemId(882).remainingQuantity());
+        assertEquals(50, book.getByItemId(882).cumulativeSoldQuantity());
+        assertEquals(430, book.getByItemId(882).cumulativeNetProceedsGp());
         assertEquals(2, book.size());
     }
 
