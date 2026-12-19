@@ -99,8 +99,8 @@ public class SmartFlipperOverlay extends OverlayPanel {
 
     private static String shortStatus(String value) {
         if (value == null || value.isEmpty()) return "-";
-        if (value.startsWith("Live trading disabled")) return "Trading disabled";
-        if (value.startsWith("Live trading paused")) return "Recovery required";
+        if (value.startsWith("Automation paused")) return "Recovery required";
+        if (value.startsWith("Paused by client")) return "Paused by client";
         if (value.contains("foreign/mismatched")) return "GE slots need review";
         if (value.startsWith("Candidates found")) return "No fundable candidate";
         if (value.startsWith("No profitable items")) return "No profitable items";
@@ -114,8 +114,9 @@ public class SmartFlipperOverlay extends OverlayPanel {
         if (value.startsWith("Returning to GE overview")) return "Returning to GE";
         if (value.startsWith("Opening Grand Exchange")) return "Opening GE";
         if (value.startsWith("Submitting buy offer")) return "Submitting buy";
+        if (value.startsWith("Checking resting sell")) return "Checking resting sell";
         if (value.startsWith("Market data unavailable")) return "Market data error";
-        if (value.startsWith("Live trade ")) return "Trade: " + compact(value.substring(11), 14);
+        if (value.startsWith("Automated trade ")) return "Trade: " + compact(value.substring(16), 14);
         return compact(value, 20);
     }
 
