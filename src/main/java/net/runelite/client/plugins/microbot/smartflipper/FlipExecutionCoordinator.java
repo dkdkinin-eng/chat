@@ -599,7 +599,9 @@ final class FlipExecutionCoordinator {
      * Await resume only from this worker thread, never the client/UI thread.
      */
     private boolean awaitResumeOrStop() {
-        return !stopRequested.get() && ScriptPauseController.awaitResume() && !stopRequested.get();
+        return !stopRequested.get() && !Thread.currentThread().isInterrupted()
+                && ScriptPauseController.awaitResume()
+                && !stopRequested.get() && !Thread.currentThread().isInterrupted();
     }
 
     private boolean isTerminalOfferState(String state) {
